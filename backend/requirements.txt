@@ -1,0 +1,17 @@
+agno
+fastapi
+uvicorn[standard]
+python-dotenv
+pydantic
+pydantic-settings
+pyyaml
+groq
+openai
+ollama
+google-search-results
+requests
+beautifulsoup4
+scrapling[fetchers]
+crawl4ai
+playwright
+psycopg[binary]

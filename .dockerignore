@@ -1,0 +1,10 @@
+.git
+.venv
+.uv-cache
+__pycache__
+**/__pycache__
+*.pyc
+.env
+.env.*
+output
+tests
