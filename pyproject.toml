@@ -1,0 +1,31 @@
+[project]
+name = "zohoexport"
+version = "0.1.0"
+description = "RDS lead retrieval and Zoho Campaigns export backend service"
+readme = "README.md"
+authors = [
+    { email = "rasheed.syed@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.115.0",
+    "httpx>=0.28.1",
+    "psycopg[binary]>=3.2.0",
+    "pydantic>=2.13.5",
+    "pydantic-settings>=2.0.0",
+    "uvicorn>=0.34.0",
+]
+
+[project.scripts]
+zohoexport = "zohoexport:main"
+zohoexport-api = "zohoexport.api:run_server"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "httpx>=0.28.1",
+]
