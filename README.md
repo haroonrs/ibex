@@ -13,6 +13,7 @@ Export Bitrix24 CRM leads as JSON, filtered by web-form name and date. Usable as
 | `BITRIX_CLIENT_SECRET` | yes | OAuth client secret |
 | `BITRIX_REFRESH_TOKEN` | yes | **Rewritten automatically** after every refresh |
 | `BITRIX_CLIENT_ENDPOINT` | recommended | REST base, e.g. `https://agfintax.bitrix24.in/rest/`. If empty, taken from the token response |
+| `BITRIX_TOKEN_SECRET_ID` | on AWS | Secrets Manager secret (JSON key `BITRIX_REFRESH_TOKEN`). If set, the refresh token is read from and saved there instead of `.env`; needs `GetSecretValue` + `PutSecretValue` |
 | `BITRIX_OAUTH_URL` | no | Token refresh URL. Empty → `https://oauth.bitrix.info/oauth/token/` |
 | `EXPORT_API_KEY` | no | If set, HTTP callers must send it as `X-API-Key` |
 | `CORS_ORIGINS` | for browsers | Comma-separated front-end origins allowed to call the API, or `*` |

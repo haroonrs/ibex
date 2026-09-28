@@ -275,3 +275,36 @@ def test_unknown_form_name_falls_back_to_title_match():
     result = export_leads(make_client(handler, forms=FORMS), form_name="Tax Filing Request")
     assert bodies[0]["filter"] == {"%title": "Tax Filing Request", ">id": 0}
     assert result["form"] is None
+
+
+class FakeSecrets:
+    def __init__(self, values):
+        self.string = json.dumps(values)
+
+    def get_secret_value(self, SecretId):
+        return {"SecretString": self.string}
+
+    def put_secret_value(self, SecretId, SecretString):
+        self.string = SecretString
+
+
+def test_refresh_token_read_from_and_saved_to_secret(tmp_path, monkeypatch):
+    from bitrixexport import config
+
+    env = tmp_path / ".env"
+    env.write_text("BITRIX_REFRESH_TOKEN=stale\n")
+    secrets = FakeSecrets({"BITRIX_CLIENT_SECRET": "s", "BITRIX_REFRESH_TOKEN": "current"})
+    monkeypatch.setattr(config, "_secrets_client", lambda: secrets)
+    monkeypatch.setenv("BITRIX_ENV_FILE", str(env))
+    monkeypatch.setenv("BITRIX_TOKEN_SECRET_ID", "bitrix-secret")
+    monkeypatch.setenv("BITRIX_CLIENT_ID", "cid")
+    monkeypatch.setenv("BITRIX_CLIENT_SECRET", "s")
+
+    auth = config.oauth_from_env()
+    assert auth.refresh_token == "current"
+
+    auth._http = httpx.Client(transport=httpx.MockTransport(lambda r: token_response(7)))
+    auth.get_tokens()
+
+    assert json.loads(secrets.string) == {"BITRIX_CLIENT_SECRET": "s", "BITRIX_REFRESH_TOKEN": "refresh-7"}
+    assert env.read_text() == "BITRIX_REFRESH_TOKEN=stale\n"  # .env untouched
