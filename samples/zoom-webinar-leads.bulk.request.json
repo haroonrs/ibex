@@ -1,0 +1,61 @@
+[
+  {
+    "webinar": {
+      "id": 89012345678,
+      "uuid": "Xq4zR2b7Tq6yExampleUuid==",
+      "topic": "Year-End Tax Planning for Small Businesses",
+      "start_time": "2026-10-15T16:00:00Z",
+      "duration": 60,
+      "timezone": "America/New_York",
+      "host_email": "webinars@example.com"
+    },
+    "registrants": [
+      {
+        "id": "9tboDiHUQAeOnbmudzWa5g",
+        "email": "jordan.miles@example.com",
+        "first_name": "Jordan",
+        "last_name": "Miles",
+        "city": "Boston",
+        "country": "US",
+        "org": "Miles Outdoor Supply",
+        "job_title": "Owner",
+        "status": "approved",
+        "create_time": "2026-10-02T13:45:10Z"
+      }
+    ]
+  },
+  {
+    "webinar": {
+      "id": 89087654321,
+      "occurrence_id": "1792857600000",
+      "topic": "VAT Basics (recurring session)",
+      "start_time": "2026-10-22T09:00:00Z",
+      "duration": 45,
+      "timezone": "Europe/London",
+      "host_email": "webinars@example.com"
+    },
+    "registrants": [
+      {
+        "id": "Zr8kL1mNQx2ExampleReg3",
+        "email": "omar.haddad@example.com",
+        "first_name": "Omar",
+        "last_name": "Haddad",
+        "city": "Dubai",
+        "country": "AE",
+        "org": "Haddad Trading FZE",
+        "job_title": "CFO",
+        "status": "approved",
+        "create_time": "2026-10-03T07:12:44Z"
+      },
+      {
+        "id": "Pw5sT9vBRe7ExampleReg4",
+        "email": "grace.chen@example.com",
+        "first_name": "Grace",
+        "last_name": "Chen",
+        "country": "GB",
+        "status": "pending",
+        "create_time": "2026-10-03T08:01:19Z"
+      }
+    ]
+  }
+]

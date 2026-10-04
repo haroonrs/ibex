@@ -1,0 +1,139 @@
+# Lead Hub API
+
+REST API for reading campaign contacts and ingesting web-scraped, Bitrix24, and
+Zoom webinar leads into the tables defined by `rds_lead_schema.sql`.
+
+## Configuration
+
+Create a local `.env` file (do not commit it) with either a connection URL:
+
+```dotenv
+DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE
+DB_SSLMODE=require
+```
+
+Or provide the connection fields separately:
+
+```dotenv
+DB_HOST=your-rds-endpoint.amazonaws.com
+DB_PORT=5432
+DB_NAME=your_database
+DB_USER=your_user
+DB_PASSWORD=your_password
+DB_SSLMODE=require
+```
+
+The connection fields accept either the `DB_*` names above or the equivalent
+`RDS_*` names (`RDS_HOST`, `RDS_PORT`, `RDS_DATABASE`, `RDS_USER`,
+`RDS_PASSWORD`, `RDS_SSLMODE`, and `RDS_SCHEMA`).
+
+The database must already contain the objects created by `rds_lead_schema.sql`
+(the seeded `lead_source` table, the lead tables, and the `v_campaign_contact`
+view). The app looks for them in the `leadsource` schema; set `DB_SCHEMA` if they
+are somewhere else (for example `DB_SCHEMA=public`). Each connection's search
+path is set to that schema followed by `public`.
+Keep credentials in deployment secrets (for example, AWS Secrets Manager injected
+as environment variables) in AWS; do not bake `.env` into the container image.
+
+## Run locally
+
+```powershell
+uv pip install -e .
+uv run uvicorn leadhubexport.app:app --reload
+```
+
+Open `http://localhost:8000/docs` for the interactive API documentation.
+
+## Tests
+
+The tests replace the database connection with a fake, so no database is needed:
+
+```powershell
+uv run pytest
+```
+
+## API Endpoints
+
+Complete example requests and responses for every endpoint, including bulk
+requests and error responses, are in [`samples/`](samples/). The tests in
+`tests/test_samples.py` check that they match what the API accepts and returns.
+
+`GET /leads?from=2026-01-01&to=2026-01-31` returns complete rows from
+`v_campaign_contact`. Both dates are required and inclusive; timestamps are
+interpreted in UTC. The response fields are `source_code`, `lead_id`, `email`,
+`first_name`, `last_name`, `phone`, `company`, `job_title`, `city`, `country`,
+`zoho_sync_status`, `zoho_contact_id`, and `ingested_at`.
+
+`POST /webScrapingLeads` accepts a lead object. Use `lead_type` (`individual` or
+`company`); for company leads, include company columns either at the top level or
+under `company`/`company_details`. The source is resolved from the seeded
+`WEB_SCRAPING` row. The original body is retained in `raw_payload`.
+
+```json
+{
+  "lead_type": "company",
+  "lead_source": "example-directory",
+  "company_name": "Acme Inc.",
+  "email": "person@acme.example",
+  "first_name": "Alex",
+  "company": {"legal_name": "Acme Inc.", "domain": "acme.example", "industry": "Technology"}
+}
+```
+
+`POST /bitrixLeads` accepts a Bitrix lead object. `id` and `createdTime` are
+required; camelCase Bitrix fields and corresponding database-style names are
+accepted. The source is `BITRIX24`.
+
+```json
+{"id": "123", "createdTime": "2026-10-01T10:00:00Z", "assignedById": 5, "stageId": "IN_PROCESS", "isManualOpportunity": "N"}
+```
+
+`POST /zoomWebinarLeads` accepts webinar metadata and a `registrants` array. The
+webinar object may be nested under `webinar` or supplied at the top level. Each
+registrant requires `id` (or `registrant_id`) and `email`. Both webinar and
+registrant writes are one transaction; the source is `ZOOM_WEBINAR`.
+
+```json
+{
+  "webinar": {"id": 987654, "topic": "Product webinar", "start_time": "2026-10-01T17:00:00Z"},
+  "registrants": [{"id": "reg-1", "email": "person@example.com", "first_name": "Alex", "custom_questions": []}]
+}
+```
+
+All POST endpoints return HTTP 201 with the inserted lead ID(s). Company rows
+are inserted for company web-scraping leads and shared when domain or Google
+Place ID already exists. `/health` is a process health check, not a DB check.
+
+### Bulk requests
+
+Every POST endpoint also accepts a JSON array of the objects shown above (for
+`/zoomWebinarLeads`, an array of webinar objects, each with its own
+`registrants`). The response is then an array of results in the same order as
+the request.
+
+```json
+[
+  {"id": "123", "createdTime": "2026-10-01T10:00:00Z", "stageId": "IN_PROCESS"},
+  {"id": "124", "createdTime": "2026-10-01T11:00:00Z", "stageId": "NEW"}
+]
+```
+
+- Every record is validated before anything is written. If any record is
+  invalid, the request fails with HTTP 422 and the error names the record's
+  position, for example `[1]: Missing required field: createdTime`.
+- All records in a request are written in one transaction, so they are either
+  all saved or none are.
+- A request may contain up to 1,000 records (`MAX_BATCH_SIZE`); larger requests
+  get HTTP 413. An empty array gets HTTP 422.
+
+## Container
+
+Build and run locally:
+
+```powershell
+docker build -t leadhubexport .
+docker run --env-file .env -p 8000:8000 leadhubexport
+```
+
+The container listens on port 8000. Configure the same environment variables in
+the AWS deployment rather than copying `.env` into the image.

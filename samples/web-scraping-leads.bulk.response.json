@@ -1,0 +1,14 @@
+[
+  {
+    "lead_id": 1001,
+    "company_id": 501
+  },
+  {
+    "lead_id": 1002,
+    "company_id": 501
+  },
+  {
+    "lead_id": 1003,
+    "company_id": null
+  }
+]

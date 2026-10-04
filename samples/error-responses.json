@@ -1,0 +1,56 @@
+{
+  "get_leads_missing_date": {
+    "request": "GET /leads?from=2026-10-01",
+    "status": 422,
+    "body": {
+      "detail": [
+        {
+          "type": "missing",
+          "loc": ["query", "to"],
+          "msg": "Field required",
+          "input": null
+        }
+      ]
+    }
+  },
+  "get_leads_reversed_range": {
+    "request": "GET /leads?from=2026-10-03&to=2026-10-01",
+    "status": 422,
+    "body": {"detail": "to must be on or after from"}
+  },
+  "web_scraping_invalid_lead_type": {
+    "request": "POST /webScrapingLeads",
+    "status": 422,
+    "body": {"detail": "lead_type must be individual or company"}
+  },
+  "bitrix_missing_created_time": {
+    "request": "POST /bitrixLeads",
+    "status": 422,
+    "body": {"detail": "Missing required field: createdTime"}
+  },
+  "bitrix_bulk_record_invalid": {
+    "request": "POST /bitrixLeads (array; the second record has id \"abc\")",
+    "status": 422,
+    "body": {"detail": "[1]: id must be an integer"}
+  },
+  "zoom_registrant_missing_email": {
+    "request": "POST /zoomWebinarLeads",
+    "status": 422,
+    "body": {"detail": "registrants[0]: Missing required field: email"}
+  },
+  "zoom_bulk_registrant_missing_email": {
+    "request": "POST /zoomWebinarLeads (array; the second webinar's first registrant has no email)",
+    "status": 422,
+    "body": {"detail": "[1]: registrants[0]: Missing required field: email"}
+  },
+  "bulk_empty_array": {
+    "request": "POST /bitrixLeads with []",
+    "status": 422,
+    "body": {"detail": "Request body must contain at least one record"}
+  },
+  "bulk_too_many_records": {
+    "request": "POST /bitrixLeads with more than 1000 records",
+    "status": 413,
+    "body": {"detail": "A request may contain at most 1000 records"}
+  }
+}

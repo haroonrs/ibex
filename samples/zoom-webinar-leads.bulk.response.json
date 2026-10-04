@@ -1,0 +1,10 @@
+[
+  {
+    "webinar_pk": 301,
+    "lead_ids": [3001]
+  },
+  {
+    "webinar_pk": 302,
+    "lead_ids": [3002, 3003]
+  }
+]

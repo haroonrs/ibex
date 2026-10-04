@@ -1,0 +1,48 @@
+[
+  {
+    "lead_type": "company",
+    "lead_source": "example-business-directory",
+    "first_name": "Priya",
+    "last_name": "Raman",
+    "company_name": "Northwind Accounting LLC",
+    "email": "priya.raman@northwind-accounting.example",
+    "phone": "+1-555-0142",
+    "job_title": "Finance Director",
+    "country": "United States",
+    "company": {
+      "legal_name": "Northwind Accounting LLC",
+      "industry": "Accounting",
+      "website": "https://www.northwind-accounting.example",
+      "domain": "northwind-accounting.example",
+      "city": "Austin",
+      "state": "Texas",
+      "country": "United States",
+      "google_place_id": "ChIJ-EXAMPLE-northwind-0001"
+    }
+  },
+  {
+    "lead_type": "company",
+    "lead_source": "example-business-directory",
+    "first_name": "Marcus",
+    "last_name": "Lee",
+    "email": "marcus.lee@northwind-accounting.example",
+    "job_title": "Tax Manager",
+    "country": "United States",
+    "company": {
+      "legal_name": "Northwind Accounting LLC",
+      "domain": "northwind-accounting.example"
+    }
+  },
+  {
+    "lead_type": "individual",
+    "lead_source": "example-professional-network",
+    "first_name": "Sofia",
+    "last_name": "Alvarez",
+    "company_name": "Freelance",
+    "email": "sofia.alvarez@example.com",
+    "phone": "+44-20-7946-0958",
+    "job_title": "Independent CPA",
+    "country": "United Kingdom",
+    "owner": "sales-team-emea"
+  }
+]
