@@ -35,10 +35,19 @@ FORMS = [
 ]
 
 
-def make_client(rest_handler, refreshed=None, forms=()) -> BitrixClient:
+SOURCES = [
+    {"STATUS_ID": "CALL", "NAME": "Call"},
+    {"STATUS_ID": "WEB", "NAME": "Website"},
+    {"STATUS_ID": "EMAIL", "NAME": "E-Mail"},
+    {"STATUS_ID": "2", "NAME": "AI CALLING"},
+]
+
+
+def make_client(rest_handler, refreshed=None, forms=(), sources=SOURCES) -> BitrixClient:
     """Client whose OAuth server issues access-1, access-2, ... on each refresh.
 
-    crm.webform.list answers with ``forms``; every other REST call goes to ``rest_handler``.
+    crm.webform.list answers with ``forms`` and crm.status.list with ``sources``; every other
+    REST call goes to ``rest_handler``.
     """
     issued = 0
 
@@ -49,6 +58,8 @@ def make_client(rest_handler, refreshed=None, forms=()) -> BitrixClient:
             return token_response(issued)
         if request.url.path.endswith("/crm.webform.list"):
             return httpx.Response(200, json={"result": list(forms)})
+        if request.url.path.endswith("/crm.status.list"):
+            return httpx.Response(200, json={"result": list(sources)})
         return rest_handler(request)
 
     transport = httpx.MockTransport(handler)
@@ -138,7 +149,8 @@ def test_custom_select_always_includes_id():
         return items_response([])
 
     export_leads(make_client(handler), select=["title"])
-    assert bodies[0]["select"] == ["id", "title"]
+    # id for pagination; sourceId/sourceDescription/webformId for the category
+    assert bodies[0]["select"] == ["id", "title", "sourceId", "sourceDescription", "webformId"]
 
 
 def test_expired_token_triggers_refresh_and_retry():
@@ -191,14 +203,17 @@ def test_configured_client_endpoint_used_for_rest_calls():
         if str(request.url).startswith(OAUTH_URL):
             return httpx.Response(200, json={"access_token": "a", "refresh_token": "r", "expires_in": 3600})
         rest_urls.append(str(request.url))
-        return items_response([])
+        if request.url.path.endswith("/crm.item.list"):
+            return items_response([])
+        return httpx.Response(200, json={"result": []})
 
     transport = httpx.MockTransport(handler)
     auth = BitrixOAuth("cid", "secret", "r0", client_endpoint="https://agfintax.bitrix24.in/rest/",
                        http=httpx.Client(transport=transport))
     export_leads(BitrixClient(auth, transport=transport))
 
-    assert rest_urls == ["https://agfintax.bitrix24.in/rest/crm.item.list"]
+    assert rest_urls[0] == "https://agfintax.bitrix24.in/rest/crm.item.list"
+    assert all(u.startswith("https://agfintax.bitrix24.in/rest/") for u in rest_urls)
 
 
 def test_limit_stops_early():
@@ -308,3 +323,47 @@ def test_refresh_token_read_from_and_saved_to_secret(tmp_path, monkeypatch):
 
     assert json.loads(secrets.string) == {"BITRIX_CLIENT_SECRET": "s", "BITRIX_REFRESH_TOKEN": "refresh-7"}
     assert env.read_text() == "BITRIX_REFRESH_TOKEN=stale\n"  # .env untouched
+
+
+def test_categories():
+    from bitrixexport.categories import categorize
+
+    sources = {s["STATUS_ID"]: s["NAME"] for s in SOURCES}
+    forms = {9: "Contact"}
+    cases = [
+        ({"webformId": 9, "sourceId": "WEBFORM", "title": 'Complete CRM form "Contact"'}, ("Contact", "web_form")),
+        ({"webformId": 9, "sourceId": "CALL", "title": "Prashanth"}, ("Contact", "web_form")),
+        ({"webformId": 77, "sourceId": "WEBFORM"}, ("Web form #77", "web_form")),
+        ({"sourceId": "WEBFORM"}, ("CRM form", "web_form")),
+        ({"sourceId": "CALL", "title": "+1 425 395 4318 - Incoming call"}, ("Inbound call", "inbound_call")),
+        ({"sourceId": "CALL", "title": "Ram", "sourceDescription": "Call routed to: 14253954318."},
+         ("Call", "call")),  # "Call routed to" is on outgoing calls too
+        ({"sourceId": "CALL", "title": "+1 425 395 4318 - Outgoing call"}, ("Outbound call", "outbound_call")),
+        ({"sourceId": "CALL", "title": "Ravi", "sourceDescription": "Tax filing webinar"}, ("Call", "call")),
+        ({"sourceId": "AI CALLING", "title": "+1 206 - Missed Call"}, ("AI call", "ai_call")),
+        ({"sourceId": "2"}, ("AI call", "ai_call")),
+        ({"sourceId": "WEB"}, ("Website", "source")),
+        ({"sourceId": "EMAIL"}, ("E-Mail", "source")),
+        ({"sourceId": "RC_GENERATOR"}, ("RC_GENERATOR", "source")),
+        ({"sourceId": None}, ("Unknown", "unknown")),
+    ]
+    for lead, expected in cases:
+        assert categorize(lead, sources, forms) == expected, lead
+
+
+def test_export_adds_category_and_counts():
+    def handler(request):
+        return items_response([
+            {"id": 1, "webformId": 9, "sourceId": "WEBFORM", "title": "x"},
+            {"id": 2, "webformId": 0, "sourceId": "CALL", "title": "1 - Outgoing call"},
+            {"id": 3, "webformId": 0, "sourceId": "CALL", "title": "2 - Outgoing call"},
+            {"id": 4, "webformId": 0, "sourceId": "WEB", "title": "y"},
+        ])
+
+    result = export_leads(make_client(handler, forms=FORMS), date="2026-09-01")
+
+    assert [(i["category"], i["category_type"]) for i in result["items"]] == [
+        ("Contact", "web_form"), ("Outbound call", "outbound_call"),
+        ("Outbound call", "outbound_call"), ("Website", "source"),
+    ]
+    assert result["categories"] == {"Outbound call": 2, "Contact": 1, "Website": 1}

@@ -27,16 +27,12 @@ __all__ = [
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="bitrixexport", description="Export Bitrix24 leads as JSON")
+    parser = argparse.ArgumentParser(prog="bitrixexport", description="Export Bitrix24 leads (with category) as JSON")
     parser.add_argument("--forms", action="store_true", help="List CRM web forms (id, name) and exit")
-    parser.add_argument("--form-id", type=int, help="Web form id from --forms (exact match)")
-    parser.add_argument("--form-name", help="Defaults to BITRIX_FORM_NAME")
     parser.add_argument("--date", help="Single day, YYYY-MM-DD")
     parser.add_argument("--date-from", help="Defaults to BITRIX_DATE_FROM")
     parser.add_argument("--date-to", help="Inclusive; defaults to BITRIX_DATE_TO")
     parser.add_argument("--date-field", choices=["createdTime", "updatedTime", "movedTime"], default="createdTime")
-    parser.add_argument("--form-field", choices=["title", "sourceDescription", "sourceId"], default="title")
-    parser.add_argument("--match", choices=["contains", "exact"], default="contains")
     parser.add_argument("--select", help="Comma-separated fields, or * for all")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--contact-details", action="store_true",
@@ -76,14 +72,10 @@ def main() -> None:
                 return
             result = export_leads(
                 client,
-                form_id=args.form_id,
-                form_name=None if args.form_id else (args.form_name or defaults.form_name),
                 date=args.date,
                 date_from=args.date_from,
                 date_to=args.date_to,
                 date_field=args.date_field,
-                form_field=args.form_field,
-                match=args.match,
                 select=[f.strip() for f in args.select.split(",") if f.strip()] if args.select else None,
                 limit=args.limit,
                 contact_details=args.contact_details,

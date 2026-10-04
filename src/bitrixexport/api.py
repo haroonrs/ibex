@@ -12,12 +12,14 @@ from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
 from .client import BitrixClient
 from .config import client_from_env, export_defaults, load_env
 from .errors import BitrixAuthError, BitrixError
 from .forms import list_forms
-from .leads import DateField, FormField, MatchMode, export_leads
+from .leadhub import LeadHubError, lead_hub_url, send_to_lead_hub
+from .leads import DateField, export_leads
 
 load_env()  # before any request, so EXPORT_API_KEY / CORS_ORIGINS apply from the first call
 
@@ -84,29 +86,25 @@ def get_forms(
     return {"count": len(forms), "items": forms}
 
 
-@app.get("/leads", dependencies=[Depends(check_api_key)])
-def get_leads(
+@app.get("/getBitrixLeads", operation_id="getBitrixLeads", dependencies=[Depends(check_api_key)])
+def get_bitrix_leads(
     client: Annotated[BitrixClient, Depends(get_client)],
-    form_id: Annotated[int | None, Query(description="Web form id from /forms (exact match)")] = None,
-    form_name: Annotated[str | None, Query(description="Form name; defaults to BITRIX_FORM_NAME")] = None,
     date: Annotated[Date | None, Query(description="Single day, YYYY-MM-DD; overrides the date range")] = None,
     date_from: Annotated[Date | None, Query(description="Defaults to BITRIX_DATE_FROM")] = None,
     date_to: Annotated[Date | None, Query(description="Inclusive; defaults to BITRIX_DATE_TO")] = None,
     date_field: DateField = "createdTime",
-    form_field: FormField = "title",
-    match: MatchMode = "contains",
     select: Annotated[str | None, Query(description="Comma-separated fields, or * for all")] = None,
     limit: Annotated[int | None, Query(ge=1)] = None,
     contact_details: Annotated[
         bool, Query(description="Add contact: {email, first_name, last_name, phone} to each lead")
     ] = False,
 ) -> dict[str, Any]:
+    """All leads in the date range, each with ``category`` (web form name, "Inbound call",
+    "Outbound call", "AI call", source name, ...) and ``category_type``."""
     try:
         defaults = export_defaults()
     except ValueError as e:
         raise HTTPException(500, str(e))
-    if form_id is None:
-        form_name = form_name or defaults.form_name
     if date is None:
         date_from = date_from or defaults.date_from
         date_to = date_to or defaults.date_to
@@ -116,15 +114,31 @@ def get_leads(
     with bitrix_errors_as_502():
         return export_leads(
             client,
-            form_id=form_id,
-            form_name=form_name,
             date=date,
             date_from=date_from,
             date_to=date_to,
             date_field=date_field,
-            form_field=form_field,
-            match=match,
             select=[f.strip() for f in select.split(",") if f.strip()] if select else None,
             limit=limit,
             contact_details=contact_details,
         )
+
+
+class ExportToLeadHubRequest(BaseModel):
+    leads: list[dict[str, Any]] = Field(min_length=1, description="Leads as /getBitrixLeads returns them")
+
+
+@app.post("/exportToLeadHub", operation_id="exportToLeadHub", dependencies=[Depends(check_api_key)])
+def export_to_lead_hub(body: ExportToLeadHubRequest) -> dict[str, Any]:
+    """Send leads a person has reviewed to the Lead Hub (its ``POST /bitrixLeads``).
+
+    Returns ``{sent, items: [{lead_id, bitrix_lead_id}, ...]}``; 503 if ``LEAD_HUB_API_URL``
+    is not set, 502 if the Lead Hub is unreachable or rejects the leads.
+    """
+    if not lead_hub_url():
+        raise HTTPException(503, "LEAD_HUB_API_URL is not configured on the Bitrix export backend")
+    try:
+        items = send_to_lead_hub(body.leads)
+    except LeadHubError as e:
+        raise HTTPException(502, str(e))
+    return {"sent": len(items), "items": items}

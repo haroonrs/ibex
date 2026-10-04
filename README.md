@@ -18,11 +18,12 @@ Export Bitrix24 CRM leads as JSON, filtered by web-form name and date. Usable as
 | `EXPORT_API_KEY` | no | If set, HTTP callers must send it as `X-API-Key` |
 | `CORS_ORIGINS` | for browsers | Comma-separated front-end origins allowed to call the API, or `*` |
 | `BITRIX_ENV_FILE` | no | Path to the .env file (default: nearest `.env`) |
-| `BITRIX_FORM_NAME` | no | Default `form_name` filter |
 | `BITRIX_DATE_FROM` | no | Default `date_from` (YYYY-MM-DD) |
 | `BITRIX_DATE_TO` | no | Default `date_to` (YYYY-MM-DD, inclusive) |
+| `LEAD_HUB_API_URL` | for `/exportToLeadHub` | Lead Hub API base URL, e.g. `http://localhost:8002` |
+| `LEAD_HUB_TIMEOUT_SECONDS` | no | Lead Hub request timeout (default 60) |
 
-The three filter defaults are re-read from `.env` on every request, so changing them doesn't need a restart. A query parameter (or CLI flag) overrides its `.env` value; `date` overrides both range values. Leave a value empty for no filter.
+The date defaults are re-read from `.env` on every request, so changing them doesn't need a restart. A query parameter (or CLI flag) overrides its `.env` value; `date` overrides both range values. Leave a value empty for no filter.
 
 ### How auth works
 
@@ -40,7 +41,7 @@ Bitrix issues a **new refresh token on every refresh and invalidates the old one
 uv run uvicorn bitrixexport.api:app --reload      # http://127.0.0.1:8000, docs at /docs
 ```
 
-Typical front-end flow: load `/forms` into a dropdown, then call `/leads` with the selected form's `id` and a date range.
+Typical front-end flow: call `/getBitrixLeads` with a date range; every lead comes back with a `category` (web form name, Inbound call, Outbound call, AI call, ...) to group or filter on in the UI. `/forms` lists the web forms if you need them separately.
 
 ### `GET /forms`
 
@@ -55,19 +56,16 @@ Active CRM web forms, sorted by name (from `crm.webform.list`).
 | `include_inactive` | `false` | Include deactivated forms |
 | `include_callback` | `false` | Include auto-created phone callback forms |
 
-### `GET /leads`
+### `GET /getBitrixLeads`
 
 ```
-GET /leads?form_id=9&date_from=2026-09-01&date_to=2026-09-30
-GET /leads?form_name=Contact&date_from=2026-09-01&date_to=2026-09-30
+GET /getBitrixLeads?date_from=2026-09-01&date_to=2026-09-30
 ```
+
+Sample request/response JSON (fabricated data, generated from the real handler) is in [docs/api-samples/](docs/api-samples/): the default call, `contact_details=true`, and error responses.
 
 | Param | Default | Notes |
 |---|---|---|
-| `form_id` | – | Form id from `/forms`; exact filter on the lead's `webformId` (preferred) |
-| `form_name` | `BITRIX_FORM_NAME` | A form's exact name is resolved to its id; any other text is matched against `form_field` |
-| `form_field` | `title` | Text-match field: `title`, `sourceDescription`, `sourceId` |
-| `match` | `contains` | Text match mode: `contains` (LIKE) or `exact` |
 | `date_from` / `date_to` | `BITRIX_DATE_FROM` / `BITRIX_DATE_TO` | Inclusive date range, YYYY-MM-DD |
 | `date` | – | Single day; overrides the range |
 | `date_field` | `createdTime` | `createdTime`, `updatedTime`, `movedTime` |
@@ -78,12 +76,36 @@ GET /leads?form_name=Contact&date_from=2026-09-01&date_to=2026-09-30
 Response:
 
 ```json
-{"entity": "lead", "form": {"id": 9, "name": "Contact"}, "filter": {"webformId": 9, ">=createdTime": "2026-09-01T00:00:00", "<createdTime": "2026-10-01T00:00:00"}, "count": 19, "items": [ ... ]}
+{"entity": "lead", "form": null, "filter": {">=createdTime": "2026-09-01T00:00:00", "<createdTime": "2026-10-01T00:00:00"},
+ "count": 1652,
+ "categories": {"Call": 915, "Website": 238, "AI call": 141, "E-Mail": 140, "Outbound call": 121, "Inbound call": 59, "Contact": 20, ...},
+ "items": [{"id": 33055, "title": "Complete CRM form \"Contact\"", ..., "category": "Contact", "category_type": "web_form"}, ...]}
 ```
+
+Each lead's `category` / `category_type`, decided in this order:
+
+| `category` | `category_type` | When |
+|---|---|---|
+| Web form name, e.g. `Contact` | `web_form` | Lead has a `webformId` |
+| `AI call` | `ai_call` | Source is AI CALLING |
+| `Outbound call` | `outbound_call` | Source is Call and the title contains "Outgoing call" |
+| `Inbound call` | `inbound_call` | Source is Call and the title contains "Incoming call" |
+| `Call` | `call` | Source is Call with no direction recorded (e.g. call-campaign leads) |
+| Source name, e.g. `Website`, `E-Mail`, `Other` | `source` | Anything else, named from the portal's source list |
 
 With `contact_details=true`, each value is taken from the first place that has it: the lead's standard fields (`name`, `lastName`, `email`, `phone`); lead custom fields labelled exactly "Email", "Email Address", "First Name", "Last Name", "Name", "Contact", "Phone", ... (e.g. the Newsletters form); then the CRM contact linked by `contactId` (e.g. the Contact form). With no last name, a full name is split on its last space, and a single word becomes the last name (Zoho CRM requires one). The CLI flag is `--contact-details`.
 
 Default `select`: `id, title, name, lastName, stageId, sourceId, sourceDescription, webformId, assignedById, opportunity, isManualOpportunity, createdTime`. Field names are camelCase, as returned by `crm.item.list`.
+
+### `POST /exportToLeadHub`
+
+Sends leads a person has reviewed to the Lead Hub (`leadhubexport`) through its `POST /bitrixLeads`; this service never writes to the database. The body is `{"leads": [...]}` with leads as `/getBitrixLeads` returns them (best with `contact_details=true`). Each lead is sent with its own fields (the Lead Hub keeps the body as `raw_payload`); `name`, `lastName`, `email` and `phone` fall back to `contact`, and empty strings become `null`. Requests are batched at 1,000 leads.
+
+```json
+{"sent": 2, "items": [{"lead_id": 2001, "bitrix_lead_id": 33055}, {"lead_id": 2002, "bitrix_lead_id": 33021}]}
+```
+
+503 if `LEAD_HUB_API_URL` is not set; 502 if the Lead Hub is unreachable or rejects the leads (its error is in `detail`); 422 for an empty `leads` list. Samples: `docs/api-samples/exportToLeadHub.*.json`.
 
 ### Calling from a browser
 
@@ -92,9 +114,9 @@ Set `CORS_ORIGINS` in `.env` to the front end's origin(s). If `EXPORT_API_KEY` i
 ```js
 const api = "http://127.0.0.1:8000";
 const headers = { "X-API-Key": "<key>" };
-const forms = (await (await fetch(`${api}/forms`, { headers })).json()).items;
-const qs = new URLSearchParams({ form_id: forms[0].id, date_from: "2026-09-01", date_to: "2026-09-30" });
-const leads = await (await fetch(`${api}/leads?${qs}`, { headers })).json();
+const qs = new URLSearchParams({ date_from: "2026-09-01", date_to: "2026-09-30" });
+const { categories, items } = await (await fetch(`${api}/getBitrixLeads?${qs}`, { headers })).json();
+const webFormLeads = items.filter((l) => l.category_type === "web_form");
 ```
 
 Errors: 401 bad/missing API key; 422 invalid params; 502 with `{"detail": {"bitrix_error" | "oauth_error": ..., "description": ...}}` when Bitrix or the token refresh fails.
@@ -105,17 +127,14 @@ Errors: 401 bad/missing API key; 422 invalid params; 502 with `{"detail": {"bitr
 from bitrixexport import client_from_env, export_leads
 
 with client_from_env() as client:  # reads .env
-    data = export_leads(client, form_name="Contact us", date="2026-09-01")
+    data = export_leads(client, date_from="2026-09-01", date_to="2026-09-30")  # each lead has "category"
 ```
 
 ## CLI
 
 ```powershell
-# Bitrix CRM forms are titled: Complete CRM form "<Form name>"
-# (Windows PowerShell 5.1 needs \" to pass the inner quotes)
-uv run bitrixexport --form-name 'CRM form \"Contact\"' --date-from 2026-09-01 --date-to 2026-09-30 > leads.json
+uv run bitrixexport --date-from 2026-09-01 --date-to 2026-09-30 > leads.json   # all leads, with category
 uv run bitrixexport --forms   # list CRM web forms (id, name)
-uv run bitrixexport --form-id 9 --date-from 2026-09-01 --date-to 2026-09-30
 uv run bitrixexport --token   # only generate an access token (tests auth)
 ```
 

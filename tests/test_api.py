@@ -34,11 +34,11 @@ def sent_filters():
 def test_uses_env_defaults(env_file, sent_filters):
     env_file.write_text("BITRIX_FORM_NAME=Contact us\nBITRIX_DATE_FROM=2026-09-01\nBITRIX_DATE_TO=2026-09-30\n")
 
-    r = TestClient(api.app).get("/leads")
+    r = TestClient(api.app).get("/getBitrixLeads")
 
     assert r.status_code == 200
+    # BITRIX_FORM_NAME is no longer applied: all leads in the range are returned
     assert sent_filters[0] == {
-        "%title": "Contact us",
         ">=createdTime": "2026-09-01T00:00:00",
         "<createdTime": "2026-10-01T00:00:00",
         ">id": 0,
@@ -48,9 +48,8 @@ def test_uses_env_defaults(env_file, sent_filters):
 def test_query_params_override_env(env_file, sent_filters):
     env_file.write_text("BITRIX_FORM_NAME=Contact us\nBITRIX_DATE_FROM=2026-09-01\nBITRIX_DATE_TO=2026-09-30\n")
 
-    TestClient(api.app).get("/leads", params={"form_name": "Quote", "date_to": "2026-09-10"})
+    TestClient(api.app).get("/getBitrixLeads", params={"date_to": "2026-09-10"})
 
-    assert sent_filters[0]["%title"] == "Quote"
     assert sent_filters[0][">=createdTime"] == "2026-09-01T00:00:00"  # still from .env
     assert sent_filters[0]["<createdTime"] == "2026-09-11T00:00:00"
 
@@ -58,7 +57,7 @@ def test_query_params_override_env(env_file, sent_filters):
 def test_single_date_ignores_env_range(env_file, sent_filters):
     env_file.write_text("BITRIX_DATE_FROM=2026-09-01\nBITRIX_DATE_TO=2026-09-30\n")
 
-    TestClient(api.app).get("/leads", params={"date": "2026-09-15"})
+    TestClient(api.app).get("/getBitrixLeads", params={"date": "2026-09-15"})
 
     assert sent_filters[0][">=createdTime"] == "2026-09-15T00:00:00"
     assert sent_filters[0]["<createdTime"] == "2026-09-16T00:00:00"
@@ -67,7 +66,7 @@ def test_single_date_ignores_env_range(env_file, sent_filters):
 def test_empty_env_values_mean_no_filter(env_file, sent_filters):
     env_file.write_text("BITRIX_FORM_NAME=\nBITRIX_DATE_FROM=\nBITRIX_DATE_TO=\n")
 
-    TestClient(api.app).get("/leads")
+    TestClient(api.app).get("/getBitrixLeads")
 
     assert sent_filters[0] == {">id": 0}
 
@@ -75,7 +74,7 @@ def test_empty_env_values_mean_no_filter(env_file, sent_filters):
 def test_invalid_env_date(env_file, sent_filters):
     env_file.write_text("BITRIX_DATE_FROM=01/09/2026\n")
 
-    r = TestClient(api.app).get("/leads")
+    r = TestClient(api.app).get("/getBitrixLeads")
 
     assert r.status_code == 500
     assert "BITRIX_DATE_FROM must be YYYY-MM-DD" in r.json()["detail"]
@@ -84,7 +83,7 @@ def test_invalid_env_date(env_file, sent_filters):
 def test_reversed_range_rejected(env_file, sent_filters):
     env_file.write_text("BITRIX_DATE_FROM=2026-09-30\nBITRIX_DATE_TO=2026-09-01\n")
 
-    assert TestClient(api.app).get("/leads").status_code == 422
+    assert TestClient(api.app).get("/getBitrixLeads").status_code == 422
 
 
 def test_forms_endpoint(env_file):
@@ -103,13 +102,13 @@ def test_forms_endpoint(env_file):
     ]}
 
 
-def test_leads_by_form_id_ignores_env_form_name(env_file, sent_filters):
-    env_file.write_text("BITRIX_FORM_NAME=Something else\n")
+def test_form_params_are_not_filters(env_file, sent_filters):
+    r = TestClient(api.app).get("/getBitrixLeads", params={"form_id": 9, "form_name": "Contact",
+                                                  "date_from": "2026-09-01", "date_to": "2026-09-30"})
 
-    TestClient(api.app).get("/leads", params={"form_id": 9, "date_from": "2026-09-01", "date_to": "2026-09-30"})
-
+    assert r.status_code == 200
+    assert "categories" in r.json()
     assert sent_filters[0] == {
-        "webformId": 9,
         ">=createdTime": "2026-09-01T00:00:00",
         "<createdTime": "2026-10-01T00:00:00",
         ">id": 0,
@@ -121,5 +120,9 @@ def test_api_key_required_when_configured(env_file, sent_filters, monkeypatch):
     client = TestClient(api.app)
 
     assert client.get("/forms").status_code == 401
-    assert client.get("/leads").status_code == 401
-    assert client.get("/leads", headers={"X-API-Key": "k"}).status_code == 200
+    assert client.get("/getBitrixLeads").status_code == 401
+    assert client.get("/getBitrixLeads", headers={"X-API-Key": "k"}).status_code == 200
+
+
+def test_old_leads_path_removed(env_file, sent_filters):
+    assert TestClient(api.app).get("/leads").status_code == 404

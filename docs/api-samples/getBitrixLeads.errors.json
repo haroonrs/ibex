@@ -1,0 +1,36 @@
+{
+  "401 Unauthorized (missing or wrong X-API-Key)": {
+    "detail": "Invalid or missing X-API-Key"
+  },
+  "422 Unprocessable Entity (date_from after date_to)": {
+    "detail": "date_from (2026-09-30) is after date_to (2026-09-01)"
+  },
+  "422 Unprocessable Entity (invalid date)": {
+    "detail": [
+      {
+        "type": "date_from_datetime_parsing",
+        "loc": [
+          "query",
+          "date_from"
+        ],
+        "msg": "Input should be a valid date or datetime, month value is outside expected range of 1-12",
+        "input": "2026-13-01",
+        "ctx": {
+          "error": "month value is outside expected range of 1-12"
+        }
+      }
+    ]
+  },
+  "502 Bad Gateway (Bitrix token refresh failed)": {
+    "detail": {
+      "oauth_error": "invalid_grant",
+      "description": "(token URL: https://oauth.bitrix.info/oauth/token/)"
+    }
+  },
+  "502 Bad Gateway (Bitrix API error)": {
+    "detail": {
+      "bitrix_error": "QUERY_LIMIT_EXCEEDED",
+      "description": "Too many requests"
+    }
+  }
+}

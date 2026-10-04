@@ -1,10 +1,11 @@
-"""Lead export via crm.item.list (entityTypeId 1): filter by form name and date range."""
+"""Lead export via crm.item.list (entityTypeId 1): filter by date range, label each lead's category."""
 
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from typing import Any, Literal
 
+from .categories import CATEGORY_FIELDS, add_categories
 from .client import BitrixClient
 from .contacts import add_contact_details, contact_select, lead_custom_fields
 from .forms import find_form
@@ -91,6 +92,8 @@ def export_leads(
     match; any other name falls back to a text match on ``form_field``.
     ``contact_details`` adds ``contact: {email, first_name, last_name, phone}`` to each lead
     (see ``contacts.add_contact_details``).
+    Every lead gets ``category`` / ``category_type`` (see ``categories.categorize``), and the
+    payload a ``categories`` count per category.
     """
     if date is not None:
         date_from = date_to = date
@@ -109,6 +112,8 @@ def export_leads(
         date_field=date_field,
     )
     select = list(select or DEFAULT_SELECT)
+    if "*" not in select:
+        select += [f for f in CATEGORY_FIELDS if f not in select]
     if contact_details:
         custom_fields = lead_custom_fields(client)
         if "*" not in select:
@@ -116,10 +121,12 @@ def export_leads(
     leads = list(client.list_items(LEAD_ENTITY_TYPE_ID, filter=flt, select=select, limit=limit))
     if contact_details:
         add_contact_details(client, leads, custom_fields)
+    categories = add_categories(client, leads)
     return {
         "entity": "lead",
         "form": {"id": form["id"], "name": form["name"]} if form else ({"id": form_id} if form_id else None),
         "filter": flt,
         "count": len(leads),
+        "categories": categories,
         "items": leads,
     }
