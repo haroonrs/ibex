@@ -26,13 +26,14 @@ from orchestration.lead_pipeline import (  # noqa: E402
     run_sourcing_campaign,
     run_sourcing_campaign_v2,
 )
-from database import database_configured, persist_sourcing_run  # noqa: E402
+from lead_hub import lead_hub_configured, send_to_lead_hub  # noqa: E402
 from schemas import (  # noqa: E402
     BusinessResearch,
     CampaignTarget,
     DiscoveryOptions,
     Lead,
     LeadSource,
+    RunSummary,
     SourcingCampaignResponse,
     SourcingCampaignV2Response,
 )
@@ -62,7 +63,7 @@ def health_endpoint():
     return {
         "status": "ok",
         "module": "lead-sourcing",
-        "database_configured": database_configured(),
+        "database_configured": lead_hub_configured(),
     }
 
 
@@ -93,18 +94,18 @@ def run_sourcing_campaign_endpoint(payload: SourcingCampaignRequest):
         sources, leads, summary = run_sourcing_campaign(
             payload.campaign, payload.source_count, payload.lead_count
         )
-        summary.database_configured = database_configured()
+        summary.database_configured = lead_hub_configured()
         if payload.persist_to_database:
             try:
-                saved, message = persist_sourcing_run(payload.campaign, sources, leads, summary)
+                saved, message = send_to_lead_hub(payload.campaign, leads, summary)
                 summary.database_saved = saved
                 summary.database_message = message
             except Exception as database_exc:
-                logging.exception("AWS PostgreSQL persistence failed")
+                logging.exception("Lead Hub hand-off failed")
                 summary.database_saved = False
                 summary.database_message = (
-                    "Lead discovery succeeded, but AWS PostgreSQL persistence failed: "
-                    f"{type(database_exc).__name__}. CSV export remains available."
+                    "Lead discovery succeeded, but the Lead Hub hand-off failed: "
+                    f"{database_exc}. CSV export remains available."
                 )
         response = SourcingCampaignResponse(
             campaign=payload.campaign,
@@ -155,17 +156,17 @@ def run_sourcing_campaign_v2_endpoint(payload: SourcingCampaignV2Request):
             payload.lead_count,
             payload.discovery,
         )
-        summary.database_configured = database_configured()
+        summary.database_configured = lead_hub_configured()
         if payload.persist_to_database:
             try:
-                saved, message = persist_sourcing_run(payload.campaign, sources, leads, summary)
+                saved, message = send_to_lead_hub(payload.campaign, leads, summary)
                 summary.database_saved = saved
                 summary.database_message = message
             except Exception as database_exc:
-                logger.exception("V2 AWS PostgreSQL persistence failed")
+                logger.exception("V2 Lead Hub hand-off failed")
                 summary.database_message = (
-                    "V2 discovery succeeded, but AWS PostgreSQL persistence failed: "
-                    f"{type(database_exc).__name__}. CSV export remains available."
+                    "V2 discovery succeeded, but the Lead Hub hand-off failed: "
+                    f"{database_exc}. CSV export remains available."
                 )
         logger.info(
             "v2_campaign_completed run_id=%s raw=%d unique=%d sources=%d leads=%d",
@@ -185,6 +186,26 @@ def run_sourcing_campaign_v2_endpoint(payload: SourcingCampaignV2Request):
     except Exception as exc:
         logger.exception("v2_campaign_failed campaign_id=%s", payload.campaign.campaign_id)
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+class ExportToLeadHubRequest(BaseModel):
+    campaign: CampaignTarget
+    run_summary: RunSummary
+    leads: List[Lead] = Field(min_length=1)
+
+
+@app.post("/export-to-lead-hub")
+def export_to_lead_hub_endpoint(payload: ExportToLeadHubRequest):
+    """Send reviewed leads from a run to the Lead Hub (human-approved hand-off)."""
+    if not lead_hub_configured():
+        raise HTTPException(status_code=503, detail="LEAD_HUB_API_URL is not configured on the lead sourcing backend.")
+    try:
+        _, message = send_to_lead_hub(payload.campaign, payload.leads, payload.run_summary)
+    except Exception as exc:
+        logger.exception("lead_hub_export_failed run_id=%s", payload.run_summary.run_id)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    logger.info("lead_hub_export run_id=%s leads=%d", payload.run_summary.run_id, len(payload.leads))
+    return {"sent": len(payload.leads), "message": message}
 
 
 # --- Stage 1: Business research ------------------------------------------------

@@ -55,7 +55,15 @@ class Settings(BaseSettings):
     # --- Frontend --------------------------------------------------------------
     BACKEND_URL: str = "http://localhost:8000"
 
+    # --- Lead Hub hand-off -------------------------------------------------------
+    # Base URL of the Lead Hub REST API (leadhubexport). Each run's leads are
+    # POSTed to its /webScrapingLeads endpoint; this service no longer writes
+    # to the database itself. Empty = results are only returned to the caller.
+    LEAD_HUB_API_URL: Optional[str] = None
+    LEAD_HUB_TIMEOUT_SECONDS: int = 60
+
     # --- Central AWS PostgreSQL database --------------------------------------
+    # Used only by the scripts/ database utilities, not by the API.
     # Example only: postgresql://user:password@host:5432/database?sslmode=require
     # Keep the real value in .env or an AWS secret, never in source control.
     AWS_POSTGRES_DSN: Optional[str] = None
