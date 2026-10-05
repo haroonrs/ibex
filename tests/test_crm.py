@@ -15,16 +15,18 @@ class FakeTokens:
         pass
 
 
-def test_crm_api_posts_records_and_preserves_partial_results():
+def test_crm_api_upserts_records_and_preserves_partial_results():
     def respond(request):
-        assert request.url == "https://www.zohoapis.com/crm/v8/Leads"
+        assert request.url == "https://www.zohoapis.com/crm/v8/Leads/upsert"
         assert request.headers["Authorization"] == "Zoho-oauthtoken access-token"
-        assert request.read() == b'{"data":[{"Last_Name":"Lovelace"},{"Last_Name":"Bad"}]}'
+        assert request.read() == (
+            b'{"data":[{"Last_Name":"Lovelace"},{"Last_Name":"Bad"}],"duplicate_check_fields":["Email"]}'
+        )
         return httpx.Response(
             207,
             json={
                 "data": [
-                    {"status": "success", "code": "SUCCESS", "details": {"id": "1001"}},
+                    {"status": "success", "code": "SUCCESS", "action": "update", "details": {"id": "1001"}},
                     {"status": "error", "code": "INVALID_DATA", "message": "Rejected"},
                 ]
             },
@@ -33,10 +35,12 @@ def test_crm_api_posts_records_and_preserves_partial_results():
     settings = ZohoSettings(access_token="access-token", _env_file=None)
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         api = CRMAPI(settings, FakeTokens(), client)
-        results = api.create_records("Leads", [{"Last_Name": "Lovelace"}, {"Last_Name": "Bad"}])
+        results = api.upsert_records(
+            "Leads", [{"Last_Name": "Lovelace"}, {"Last_Name": "Bad"}], duplicate_check_fields=["Email"]
+        )
 
     assert results == [
-        {"status": "success", "code": "SUCCESS", "message": None, "id": "1001"},
+        {"status": "success", "code": "SUCCESS", "message": None, "action": "update", "id": "1001"},
         {"status": "failed", "code": "INVALID_DATA", "message": "Rejected", "error": "Rejected"},
     ]
 
@@ -46,4 +50,4 @@ def test_crm_api_rejects_batches_over_100_before_request():
     with httpx.Client(transport=httpx.MockTransport(lambda request: pytest.fail("unexpected request"))) as client:
         api = CRMAPI(settings, FakeTokens(), client)
         with pytest.raises(ValueError, match="at most 100"):
-            api.create_records("Contacts", [{"Last_Name": "Lead"}] * 101)
+            api.upsert_records("Leads", [{"Last_Name": "Lead"}] * 101, duplicate_check_fields=["Email"])

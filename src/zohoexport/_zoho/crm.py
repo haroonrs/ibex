@@ -1,4 +1,4 @@
-"""Private Zoho CRM v8 record creation API."""
+"""Private Zoho CRM v8 record upsert API."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from .auth import TokenManager
 from .config import ZohoSettings
 from .exceptions import ZohoAPIError, ZohoRateLimitError
 
-CRM_MODULES = Literal["Leads", "Contacts"]
+CRM_MODULES = Literal["Leads"]
 CRM_RECORD_BATCH_SIZE = 100
 
 
@@ -20,18 +20,29 @@ class CRMAPI:
         self._tokens = tokens
         self._client = client
 
-    def create_records(self, module: CRM_MODULES, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def upsert_records(
+        self,
+        module: CRM_MODULES,
+        records: list[dict[str, Any]],
+        *,
+        duplicate_check_fields: list[str],
+    ) -> list[dict[str, Any]]:
+        """Insert new records or update the existing record matched on ``duplicate_check_fields``.
+
+        Scopes: ``ZohoCRM.modules.<module>.CREATE`` and ``ZohoCRM.modules.<module>.WRITE``.
+        """
         if len(records) > CRM_RECORD_BATCH_SIZE:
             raise ValueError(f"Zoho CRM accepts at most {CRM_RECORD_BATCH_SIZE} records per request")
         if not records:
             return []
 
-        url = f"{self._settings.crm_api_base_url}/crm/v8/{module}"
+        url = f"{self._settings.crm_api_base_url}/crm/v8/{module}/upsert"
+        body = {"data": records, "duplicate_check_fields": duplicate_check_fields}
         refreshed = False
         while True:
             headers = {"Authorization": f"Zoho-oauthtoken {self._tokens.get_access_token()}"}
             try:
-                response = self._client.post(url, json={"data": records}, headers=headers)
+                response = self._client.post(url, json=body, headers=headers)
             except httpx.HTTPError as exc:
                 raise ZohoAPIError(f"Zoho CRM request failed: {exc}", uri=url) from exc
 
@@ -82,6 +93,8 @@ class CRMAPI:
             "code": result.get("code"),
             "message": result.get("message"),
         }
+        if result.get("action"):
+            outcome["action"] = result["action"]
         if details.get("id") is not None:
             outcome["id"] = str(details["id"])
         if status != "success":
