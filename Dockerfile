@@ -22,7 +22,7 @@ COPY orchestration /app/orchestration
 COPY prompts /app/prompts
 COPY skills /app/skills
 COPY tools /app/tools
-COPY database.py shared_output.py lead_quality.py schemas.py /app/
+COPY database.py shared_output.py lead_quality.py lead_hub.py schemas.py /app/
 
 EXPOSE 8000
 
