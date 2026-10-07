@@ -4,9 +4,9 @@ import logging
 import requests
 
 from config.settings import get_settings
+from usage import count_call
 
 logger = logging.getLogger(__name__)
-REQUEST_TIMEOUT = 10
 
 
 def web_search(query: str, num_results: int = 3) -> str:
@@ -35,6 +35,7 @@ def web_search(query: str, num_results: int = 3) -> str:
     # Keep the value within the supported range.
     num_results = max(1, min(num_results, 5))
 
+    count_call("serpapi_searches")
     try:
         response = requests.get(
             "https://serpapi.com/search.json",
@@ -44,7 +45,7 @@ def web_search(query: str, num_results: int = 3) -> str:
                 "engine": "google",
                 "num": num_results,
             },
-            timeout=REQUEST_TIMEOUT,
+            timeout=get_settings().SERPAPI_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
         payload = response.json()

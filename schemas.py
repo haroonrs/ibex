@@ -140,6 +140,10 @@ class RunSummary(BaseModel):
     database_saved: bool = False
     database_message: str = "Database persistence was not requested."
     discovery_metrics: Optional[Dict[str, object]] = None
+    # Tokens, paid API calls and estimated cost of the run (see usage.py).
+    usage: Optional[Dict[str, object]] = None
+    # True when the person stopped the run before it finished.
+    stopped_early: bool = False
 
 
 class SourcingCampaignResponse(BaseModel):
@@ -163,6 +167,15 @@ class DiscoveryOptions(BaseModel):
     results_per_query: int = Field(default=10, ge=1, le=20)
     max_pages_per_query: int = Field(default=2, ge=1, le=3)
     enrichment_batch_size: int = Field(default=10, ge=1, le=25)
+    # Enrichment batches researched at the same time. Higher is faster but
+    # uses more of the LLM's tokens-per-minute allowance at once.
+    enrichment_concurrency: int = Field(default=4, ge=1, le=8)
+    # One web search per business for its owner/decision maker (a paid
+    # SerpAPI call each). Off = faster and cheaper, no decision makers.
+    find_decision_makers: bool = True
+    # When a business's website shows no email, one web search for
+    # "@its-domain" (a paid SerpAPI call) to find one published elsewhere.
+    search_for_emails: bool = True
 
 
 class DiscoveryMetrics(BaseModel):
@@ -180,6 +193,7 @@ class DiscoveryMetrics(BaseModel):
     exhausted_before_target: bool = False
     enrichment_batches: int = 0
     sources_attempted: int = 0
+    enrichment_errors: int = 0
     leads_before_global_deduplication: int = 0
 
 

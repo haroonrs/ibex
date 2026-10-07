@@ -1,0 +1,109 @@
+"""Per-run usage accounting: LLM tokens, paid API calls and an estimated cost.
+
+A ``RunUsage`` is created for each sourcing run and made current with
+``track_usage``. Paid API calls (SerpAPI, Google Places) are counted where they
+happen via ``count_call``; agent runs add their token metrics via ``add_tokens``.
+Counting is thread-safe because enrichment batches run in parallel.
+
+Costs are estimates from the list prices in settings, not billing data.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
+from dataclasses import dataclass, field
+import threading
+from typing import Any, Iterator, Optional
+
+from config.settings import get_settings
+
+# Paid API calls counted per run, with the setting holding each one's unit price.
+CALL_PRICES = {
+    "serpapi_searches": "SERPAPI_COST_PER_SEARCH",
+    "places_text_searches": "GOOGLE_PLACES_TEXT_SEARCH_COST",
+    "places_details": "GOOGLE_PLACES_DETAILS_COST",
+}
+
+
+@dataclass
+class RunUsage:
+    model: Optional[str] = None
+    input_tokens: int = 0
+    cached_input_tokens: int = 0
+    output_tokens: int = 0
+    llm_runs: int = 0
+    calls: dict[str, int] = field(default_factory=lambda: dict.fromkeys(CALL_PRICES, 0))
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def add_tokens(self, model: Optional[str], metrics: Any) -> None:
+        """Add an agent run's token metrics (Agno ``RunMetrics``)."""
+        with self._lock:
+            self.model = self.model or model
+            self.llm_runs += 1
+            if metrics is None:
+                return
+            self.input_tokens += int(getattr(metrics, "input_tokens", 0) or 0)
+            self.cached_input_tokens += int(getattr(metrics, "cache_read_tokens", 0) or 0)
+            self.output_tokens += int(getattr(metrics, "output_tokens", 0) or 0)
+
+    def count(self, kind: str, n: int = 1) -> None:
+        with self._lock:
+            self.calls[kind] = self.calls.get(kind, 0) + n
+
+    def snapshot(self) -> dict[str, Any]:
+        """JSON-ready totals with estimated costs in USD."""
+        settings = get_settings()
+        with self._lock:
+            prices = settings.LLM_PRICES_PER_MILLION.get(self.model or "", {})
+            uncached = max(self.input_tokens - self.cached_input_tokens, 0)
+            llm_cost = (
+                uncached * prices.get("input", 0)
+                + self.cached_input_tokens * prices.get("cached_input", prices.get("input", 0))
+                + self.output_tokens * prices.get("output", 0)
+            ) / 1_000_000
+            calls = dict(self.calls)
+            api_cost = sum(calls.get(kind, 0) * getattr(settings, price) for kind, price in CALL_PRICES.items())
+            return {
+                "model": self.model,
+                "llm_priced": bool(prices),
+                "llm_runs": self.llm_runs,
+                "input_tokens": self.input_tokens,
+                "cached_input_tokens": self.cached_input_tokens,
+                "output_tokens": self.output_tokens,
+                "total_tokens": self.input_tokens + self.output_tokens,
+                **calls,
+                "llm_cost_usd": round(llm_cost, 4),
+                "api_cost_usd": round(api_cost, 4),
+                "total_cost_usd": round(llm_cost + api_cost, 4),
+            }
+
+
+_current: ContextVar[Optional[RunUsage]] = ContextVar("run_usage", default=None)
+
+
+@contextmanager
+def track_usage(usage: Optional[RunUsage]) -> Iterator[Optional[RunUsage]]:
+    """Make ``usage`` the current run's tracker for this thread/context."""
+    token = _current.set(usage)
+    try:
+        yield usage
+    finally:
+        _current.reset(token)
+
+
+def current_usage() -> Optional[RunUsage]:
+    return _current.get()
+
+
+def count_call(kind: str, n: int = 1) -> None:
+    """Count a paid API call against the current run, if one is tracked."""
+    usage = _current.get()
+    if usage is not None:
+        usage.count(kind, n)
+
+
+def submit_in_context(executor: Any, fn: Any, *args: Any) -> Any:
+    """``executor.submit`` that carries the current run's tracker into the
+    worker thread (thread pools don't inherit context variables)."""
+    return executor.submit(copy_context().run, fn, *args)

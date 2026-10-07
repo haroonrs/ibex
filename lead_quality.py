@@ -9,7 +9,15 @@ def _normalise(value: Optional[str]) -> str:
     return re.sub(r"[^a-z0-9]", "", (value or "").lower())
 
 
+def is_qualified(lead: Lead) -> bool:
+    """A qualified lead can be contacted: it has a phone number or an email."""
+    return bool(lead.name and (lead.phone or lead.business_email or lead.personal_email))
+
+
 def _lead_key(lead: Lead) -> str:
+    # Branches of one chain share a website but each has its own Google place.
+    if lead.google_place_id:
+        return f"place:{lead.google_place_id}"
     website = lead.website or lead.source_url or (lead.source_urls[0] if lead.source_urls else None)
     if website:
         domain = urlparse(website).netloc.lower().removeprefix("www.")

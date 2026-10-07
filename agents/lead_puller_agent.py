@@ -11,11 +11,11 @@ def build_lead_puller_agent(lead_count: int) -> Agent:
     max_lookups = lead_count * 4
     prompt = load_prompt("lead_puller_agent", lead_count=lead_count, max_lookups=max_lookups)
     router = get_router()
-    tier = get_settings().LEAD_PULLER_TIER
+    settings = get_settings()
 
     return Agent(
         name=prompt["name"],
-        **router.agent_kwargs(tier),
+        **router.agent_kwargs(settings.LEAD_PULLER_TIER, settings.LEAD_PULLER_OPENAI_MODEL_ID),
         tools=[scrape_contacts, discover_contact_pages, web_search],
         tool_call_limit=max_lookups,
         output_schema=LeadList,

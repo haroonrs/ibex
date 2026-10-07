@@ -9,12 +9,73 @@ invoke the same logic directly."""
 import json
 import re
 from typing import Any, Dict, List
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
-EMAIL_RE = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
+EMAIL_RE = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,24}")
 PHONE_RE = re.compile(r"(\+?\d[\d\-.\s()]{7,}\d)")
+# "info [at] example [dot] com" / "info(at)example.com"
+OBFUSCATED_EMAIL_RE = re.compile(
+    r"([a-zA-Z0-9_.+-]+)\s*[\[(]\s*at\s*[\])]\s*([a-zA-Z0-9-]+(?:\s*(?:\.|[\[(]\s*dot\s*[\])])\s*[a-zA-Z0-9-]+)+)",
+    re.IGNORECASE,
+)
+# Addresses that are never a business's contact: image names ("logo@2x.png"),
+# placeholders and the site builder's / error tracker's own addresses.
+_NOT_EMAIL_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".css", ".js")
+_NOT_CONTACT_DOMAINS = (
+    "example.com", "domain.com", "email.com", "yourdomain.com", "sentry.io", "sentry-next.wixpress.com",
+    "wixpress.com", "wix.com", "squarespace.com", "godaddy.com", "schema.org", "w3.org",
+)
+
+
+def clean_email(value: str) -> str | None:
+    """A usable contact address, or None for junk the regex also matches."""
+    email = value.strip().strip(".,;:'\"<>()[]").lower()
+    if email.startswith("mailto:"):
+        email = email[7:]
+    if email.count("@") != 1 or email.endswith(_NOT_EMAIL_SUFFIXES):
+        return None
+    local, domain = email.split("@")
+    if not local or "." not in domain or any(domain == d or domain.endswith(f".{d}") for d in _NOT_CONTACT_DOMAINS):
+        return None
+    if local in {"user", "name", "email", "your-email", "youremail", "you"}:
+        return None
+    return email
+
+
+def _decode_cfemail(encoded: str) -> str | None:
+    """Cloudflare "email protection" hides addresses as hex XOR-ed with the first byte."""
+    try:
+        key = int(encoded[:2], 16)
+        return "".join(chr(int(encoded[i : i + 2], 16) ^ key) for i in range(2, len(encoded), 2))
+    except ValueError:
+        return None
+
+
+def is_linkedin_url(url: str) -> bool:
+    host = urlparse(url if "//" in url else f"https://{url}").netloc.lower()
+    return host == "linkedin.com" or host.endswith(".linkedin.com")
+
+
+def find_emails(zone: Any) -> set:
+    """Every contact email in a subtree: mailto links, Cloudflare-protected
+    addresses, plain text and simple "[at]/[dot]" obfuscation."""
+    found = set()
+    for a in zone.find_all("a", href=True):
+        href = a["href"].strip()
+        if href.lower().startswith("mailto:"):
+            found.add(href.split(":", 1)[1].split("?")[0])
+        elif "/cdn-cgi/l/email-protection#" in href:
+            found.add(_decode_cfemail(href.rsplit("#", 1)[1]) or "")
+    for el in zone.find_all(attrs={"data-cfemail": True}):
+        found.add(_decode_cfemail(el["data-cfemail"]) or "")
+    text = zone.get_text(separator=" ")
+    found.update(EMAIL_RE.findall(text))
+    for local, domain in OBFUSCATED_EMAIL_RE.findall(text):
+        domain = re.sub(r"\s*(?:\.|[\[(]\s*dot\s*[\])])\s*", ".", domain, flags=re.IGNORECASE)
+        found.add(f"{local}@{domain}")
+    return {email for email in map(clean_email, found) if email}
 
 
 def _scan_zone_for_contacts(zone: Any, page_url: str) -> Dict[str, set]:
@@ -26,15 +87,13 @@ def _scan_zone_for_contacts(zone: Any, page_url: str) -> Dict[str, set]:
 
     for a in zone.find_all("a", href=True):
         href = a["href"].strip()
-        if href.lower().startswith("mailto:"):
-            emails.add(href.split(":", 1)[1].split("?")[0].strip())
-        elif href.lower().startswith("tel:"):
+        if href.lower().startswith("tel:"):
             phones.add(href.split(":", 1)[1].strip())
-        elif "linkedin.com" in href.lower():
+        elif is_linkedin_url(urljoin(page_url, href)):
             linkedin_urls.add(urljoin(page_url, href))
 
+    emails.update(find_emails(zone))
     text = zone.get_text(separator=" ")
-    emails.update(EMAIL_RE.findall(text))
     for m in PHONE_RE.findall(text):
         digits = re.sub(r"\D", "", m)
         if 7 <= len(digits) <= 15:
@@ -53,8 +112,8 @@ def _extract_from_jsonld(soup: BeautifulSoup) -> Dict[str, set]:
     def harvest(obj: Any) -> None:
         if isinstance(obj, dict):
             email = obj.get("email")
-            if isinstance(email, str) and "@" in email:
-                emails.add(email.replace("mailto:", "").strip())
+            if isinstance(email, str) and clean_email(email):
+                emails.add(clean_email(email))
             phone = obj.get("telephone")
             if isinstance(phone, str) and phone.strip():
                 phones.add(phone.strip())
@@ -132,6 +191,11 @@ def extract_contacts(html: str, page_url: str) -> dict:
         emails = whole_page["emails"]
         phones = whole_page["phones"]
         linkedin_urls = whole_page["linkedin_urls"]
+    elif not emails:
+        # A footer with only a phone number is common; an email (a mailto link
+        # or the contact section) is often elsewhere on the page. Emails are
+        # specific enough that a whole-page scan rarely misfires.
+        emails = find_emails(soup)
 
     title = soup.title.string.strip() if soup.title and soup.title.string else ""
 
@@ -145,7 +209,7 @@ def extract_contacts(html: str, page_url: str) -> dict:
     for a in soup.find_all("a", href=True):
         href = a["href"]
         label = a.get_text(strip=True).lower()
-        if any(k in href.lower() or k in label for k in ("contact", "about", "team")):
+        if any(k in href.lower() or k in label for k in ("contact", "about", "team", "reach", "location")):
             follow_links.append(urljoin(page_url, href))
 
     return {
