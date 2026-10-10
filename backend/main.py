@@ -1,9 +1,7 @@
 """FastAPI backend. Same endpoints/JSON contracts as the original Flask
 app.py, now backed by the agents/skills/tools/prompts structure. This file
 is the HTTP transport over agents/orchestrator.py and agents/image_agent.py
-for the frontend (frontend/streamlit_app.py). (mcp_server/server.py exposes
-the same agents as MCP tools, but it's scaffolding for a future release —
-not started here, not part of this deployment; see its module docstring.)
+for the Growth Suite frontend's Ad Studio page (separate Next.js repo).
 
 One behavioral change from the original app: there's no more
 `provider_switched` response for text generation. The old app made the
@@ -71,7 +69,7 @@ def index():
         "service": "ad-generator-backend",
         "status": "ok",
         "docs": "/docs",
-        "note": "The UI lives in the separately-deployed Streamlit frontend (frontend/streamlit_app.py).",
+        "note": "The UI is the Growth Suite frontend's Ad Studio page (separate Next.js app).",
     }
 
 

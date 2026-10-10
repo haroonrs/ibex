@@ -28,15 +28,22 @@ system: |
     as small plain text instead (images can't actually be clickable, so a
     fake button promising a link that doesn't work is worse than honest
     text)
-  - A specific color palette and overall layout description fitting the
-    brand tone: pick a rich, deep primary color (navy, forest, burgundy,
-    charcoal, ...) paired with a premium metallic or bright accent (gold,
-    brass, vivid coral, ...) for trust-driven/professional brands; softer
-    pastels for lifestyle brands; bold saturated color for youthful/
-    energetic brands — and weave in the event/campaign tie-in where
-    relevant
+  - A specific color palette, typography and overall layout description.
+    If a brand style guide is given below, it is the brand's fixed house
+    style: use exactly its colors, typography, background lightness and
+    recurring elements, and do NOT invent a different palette or mood.
+    If no brand style guide is given, use the color palette named in the
+    creative direction below. Weave in the event/campaign tie-in where
+    relevant.
+  - Follow the creative direction given below (layout, hero imagery,
+    headline treatment, background). It is chosen fresh for every poster
+    specifically so consecutive posters look clearly different from each
+    other — do not fall back to a generic composition. Interpret it
+    specifically for THIS topic: invent concrete, topic-specific props,
+    settings and any words printed on objects, rather than generic finance
+    imagery.
   - Background/scene imagery appropriate to the industry, brand, and
-    event — be genuinely imaginative and specific here rather than
+    event, within the creative direction — be genuinely imaginative and specific here rather than
     defaulting to the same safe city-skyline-behind-a-person-in-a-suit
     formula every time. Real people (generic/non-identifiable, never a
     specific real person, naturally lit, not stiff stock-photo posing),
@@ -85,5 +92,11 @@ user: |
   Suggested backdrop imagery idea (optional inspiration, feel free to improve on it): {backdrop_hint}
   Branding instruction (follow exactly): {branding_note}
   Call-to-action instruction (follow exactly): {cta_note}
+
+  Brand style guide (fixed house style — overrides any generic palette/style advice):
+  {brand_style}
+
+  Creative direction for THIS poster (follow it):
+  {creative_direction}
 
   Write the complete poster image-generation prompt now.

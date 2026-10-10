@@ -1,22 +1,17 @@
-"""Deploys backend and frontend as two independent AWS App Runner
-services, each with its own public HTTPS endpoint — no VPC/ALB/subnet
-setup needed. Run this from a machine with Docker running and an
+"""Deploys the backend as an AWS App Runner service with its own public
+HTTPS endpoint — no VPC/ALB/subnet setup needed. (The UI is the separate
+Growth Suite frontend; point its AD_GENERATOR_BACKEND_URL at this URL.) Run this from a machine with Docker running and an
 authenticated AWS CLI/boto3 session (`aws sts get-caller-identity` should
 succeed before you run this).
 
 What it does, in order:
-  1. Creates the two ECR repositories if they don't exist.
-  2. Builds + pushes backend and frontend images to ECR.
+  1. Creates the ECR repository if it doesn't exist.
+  2. Builds + pushes the backend image to ECR.
   3. Creates (if missing) the IAM role App Runner needs to pull from ECR.
   4. Creates (if missing) an auto-scaling configuration pinned to exactly
-     one instance, and uses it for the BACKEND service only (see the
-     "why one instance" note below) — the frontend uses App Runner's
-     default auto-scaling.
+     one instance (see the "why one instance" note below).
   5. Creates or updates the backend App Runner service, waits for it to
-     go RUNNING, and reads back its public URL.
-  6. Creates or updates the frontend App Runner service with
-     BACKEND_BASE_URL pointed at that backend URL, waits for RUNNING.
-  7. Prints both public URLs.
+     go RUNNING, and prints its public URL.
 
 Why the backend is pinned to one instance: /generate-image writes the ad
 image to local disk, and a later /post-to-instagram|facebook|linkedin call
@@ -34,7 +29,7 @@ Run with (from repo root, using the backend venv — it already has boto3):
     .venv/Scripts/python.exe -m scripts.deploy_apprunner --region us-east-2
 
 Re-run any time after `git pull` + code changes: it rebuilds, re-pushes,
-and updates both services in place (safe to run repeatedly).
+and updates the service in place (safe to run repeatedly).
 """
 import argparse
 import base64
@@ -204,10 +199,8 @@ def main():
     parser.add_argument("--region", default=os.getenv("AWS_REGION", "us-east-2"))
     parser.add_argument("--env-file", default=os.path.join(_ROOT_DIR, ".env"))
     parser.add_argument("--backend-service-name", default="ad-generator-backend")
-    parser.add_argument("--frontend-service-name", default="ad-generator-frontend")
     parser.add_argument("--ecr-backend-repo", default="ad-generator-backend")
-    parser.add_argument("--ecr-frontend-repo", default="ad-generator-frontend")
-    parser.add_argument("--skip-build", action="store_true", help="Skip docker build/push; just (re)create/update the App Runner services from the image tags already in ECR.")
+    parser.add_argument("--skip-build", action="store_true", help="Skip docker build/push; just (re)create/update the App Runner service from the image tag already in ECR.")
     args = parser.parse_args()
 
     account_id = _check_aws_auth(args.region)
@@ -217,14 +210,11 @@ def main():
     apprunner = boto3.client("apprunner", region_name=args.region)
 
     backend_repo_uri = _ensure_ecr_repo(ecr, args.ecr_backend_repo)
-    frontend_repo_uri = _ensure_ecr_repo(ecr, args.ecr_frontend_repo)
     backend_image = f"{backend_repo_uri}:latest"
-    frontend_image = f"{frontend_repo_uri}:latest"
 
     if not args.skip_build:
         _docker_login_ecr(ecr, args.region, account_id)
         _build_and_push("Dockerfile.backend", backend_image)
-        _build_and_push("Dockerfile.frontend", frontend_image)
     else:
         print("[deploy] --skip-build set: assuming images are already pushed to ECR")
 
@@ -232,7 +222,7 @@ def main():
     single_instance_arn = _ensure_single_instance_autoscaling(apprunner)
 
     app_env = _load_env_file(args.env_file)
-    app_env.pop("BACKEND_BASE_URL", None)  # backend doesn't need this; set below for the frontend only
+    app_env.pop("BACKEND_BASE_URL", None)  # the backend doesn't need its own URL
 
     backend_arn = _create_or_update_service(
         apprunner, args.backend_service_name, backend_image, port=8000,
@@ -242,17 +232,9 @@ def main():
     backend_url = f"https://{backend_service['ServiceUrl']}"
     print(f"[deploy] backend live at {backend_url}")
 
-    frontend_arn = _create_or_update_service(
-        apprunner, args.frontend_service_name, frontend_image, port=8501,
-        env_vars={"BACKEND_BASE_URL": backend_url}, access_role_arn=access_role_arn,
-    )
-    frontend_service = _wait_for_running(apprunner, frontend_arn)
-    frontend_url = f"https://{frontend_service['ServiceUrl']}"
-    print(f"[deploy] frontend live at {frontend_url}")
-
     print("\n[deploy] done.")
-    print(f"  Frontend (open this in your browser): {frontend_url}")
-    print(f"  Backend API (callable on its own):     {backend_url}   (try: curl {backend_url}/)")
+    print(f"  Backend API: {backend_url}   (try: curl {backend_url}/)")
+    print("  Point the Growth Suite frontend's AD_GENERATOR_BACKEND_URL at it.")
 
 
 if __name__ == "__main__":

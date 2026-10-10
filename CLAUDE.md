@@ -4,12 +4,12 @@ Repo map and conventions for future Claude Code sessions working on this project
 
 ## What this is
 
-A multi-agent ad-generation app: given a company (name and/or URL), it researches the brand, picks an event to tie the campaign to (India/US festival or national holiday first, trending news otherwise), writes platform ad copy, generates a background image, and can post to Instagram/Facebook/LinkedIn. FastAPI backend + Streamlit frontend, deployed separately. That's the whole current solution — see the MCP section below before touching `mcp_server/`.
+A multi-agent ad-generation app: given a company (name and/or URL), it researches the brand, picks an event to tie the campaign to (India/US festival or national holiday first, trending news otherwise), writes platform ad copy, generates a background image, and can post to Instagram/Facebook/LinkedIn. FastAPI backend only: the UI is the Growth Suite frontend (separate `frontend` repo, Next.js), whose Ad Studio page calls this API through its `/api/ad/*` proxy. Keep request/response contracts stable, or update that frontend's Ad Studio page and proxy allow-list with them.
 
 ## Layering — respect this when adding code
 
 ```
-core/    <- tools/  <- skills/  <- agents/  <- backend/ | frontend/
+core/    <- tools/  <- skills/  <- agents/  <- backend/
 ```
 
 - **`core/`**: `config.py` (all env vars — add new ones here, never `os.getenv` scattered elsewhere; also owns `refresh_from_aws_secrets()`, the AWS Secrets Manager overlay for static app secrets, called once at backend startup), `prompt_loader.py` (yaml -> filled string), `model_router.py` (OpenAI-only text generation), `agno_models.py` (bridges to a real `agno.agent.Agent`, also OpenAI-only), `image_models.py` (image provider config, from `image_config.json`).
@@ -17,13 +17,12 @@ core/    <- tools/  <- skills/  <- agents/  <- backend/ | frontend/
 - **`skills/`**: composed capability built from tools + the LLM router — "research a company" (scrape + AI-analyze), "pick an event" (festival check + trending fallback), "composite an ad image" (prompt build + PIL compositing). These are where an Agno Agent actually gets constructed and `.run()` (via `core/agno_models.build_agno_agent`, falling back to `core/model_router.generate_text` on any failure).
 - **`agents/`**: the public, per-agent entry points `agents/orchestrator.py` calls in sequence. `research_agent.py` / `event_agent.py` are thin wrappers over their skill. The five platform agents (`tiktok_agent.py`, `instagram_agent.py`, `twitter_agent.py`, `facebook_agent.py`, `linkedin_agent.py`) each call the shared `agents/_common.generate_platform_copy()` helper with their own `prompts/ad_copy_<platform>.yaml`; three of them (`instagram_agent.py`, `facebook_agent.py`, `linkedin_agent.py`) also expose `post()`. `facebook_agent.py` / `linkedin_agent.py` additionally expose `create_ad_campaign()` (always a draft) / `activate_ad_campaign()` (the one call that spends money — call only after explicit human confirmation), thin wrappers over the `*_ads_tool.py` modules above. `image_agent.py` wraps the image skill + provider tools, and applies this deployment's brand-asset overrides (`settings.brand_logo_url`/`brand_ceo_photo_url`/etc. — see README's "Brand assets" section) before building the prompt and compositing.
 - **`prompts/`**: every LLM prompt as `{system, user}` yaml, loaded via `core/prompt_loader.render(name, **kwargs)` (str.format-style `{placeholders}`, missing keys render as empty string rather than raising). `prompts/image_poster_prompt.yaml` is the one that matters for images — it's what asks gpt-4o-mini to write the full poster-design brief (headline/bullets/CTA/layout) that the image model then renders directly.
-- **`frontend/`**: a CRM-style multi-module shell, not a single script. `streamlit_app.py` is the thin entrypoint — theme (`.streamlit/config.toml`), sidebar branding, and the `st.navigation`/`st.Page` module list. Each module is its own file under `app_pages/` (today: `ad_generator.py`, real; `lead_generator.py`, a "coming soon" placeholder) and resolves its **own** backend URL via `utils/api.resolve_backend_url("<MODULE>_BACKEND_URL")` — the stated direction is one backend per module, each its own AWS ECS service, not one shared backend. See README's "Frontend: multi-module shell" section before adding a module or touching the shell.
 
 ## Adding a new platform agent
 
 1. Add `prompts/ad_copy_<platform>.yaml` with `system`/`user` keys (copy an existing one, adjust the caption spec).
 2. Add `agents/<platform>_agent.py` with a `write_copy(**brief) -> str` that calls `agents._common.generate_platform_copy("ad_copy_<platform>", complexity="high", **brief)`. Add a `post()` too if there's a posting API — put the actual API call in a new `tools/<platform>_tool.py` first.
-3. Wire it into `agents/orchestrator.py`'s `ads = {...}` dict and the `PLATFORMS` list in `frontend/app_pages/ad_generator.py`.
+3. Wire it into `agents/orchestrator.py`'s `ads = {...}` dict, then add the platform to the Growth Suite frontend's Ad Studio page.
 
 ## Adding/editing a prompt
 
@@ -36,10 +35,6 @@ Just edit the relevant `prompts/*.yaml` — no code change needed unless you're 
 ## Festival precedence
 
 `skills/event_selection_skill.pick_best_event()` always calls `tools/festival_tool.get_upcoming_festival()` first. Only when that returns `None` (no tracked India/US festival or holiday today or tomorrow) does it fall through to RSS headlines + AI ranking. If you're debugging "why didn't it use the trending story I expected", check this precedence first — it's working as designed if there's a festival match.
-
-## MCP server — future release, not wired in
-
-`mcp_server/` is scaffolding for a later release. It is deliberately **not** part of the current solution: not started by `docker-compose.yml`, not copied into `Dockerfile.backend`, not imported by `backend/main.py`, and its `mcp` dependency lives in its own `mcp_server/requirements.txt` rather than `backend/requirements.txt` so a normal setup never installs it. Don't wire it into the backend/compose/CI on your own judgment — that's a decision for whoever ships that future release. If you're asked to work on it, read `mcp_server/server.py`'s module docstring first.
 
 ## Known soft spots
 

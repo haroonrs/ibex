@@ -2,7 +2,7 @@
 platform copy, image generation, and posting — for one or more companies
 with no human in the loop. Meant to be invoked by an external scheduler
 (cron, a CI job, Task Scheduler) rather than a person watching a UI; that's
-the "UI mode" flow in frontend/streamlit_app.py instead.
+the "UI mode" flow in the Growth Suite frontend's Ad Studio page instead.
 
 Calls agents/orchestrator.py, agents/image_agent.py, and the platform
 agents' post() functions directly (no dependency on backend/main.py being

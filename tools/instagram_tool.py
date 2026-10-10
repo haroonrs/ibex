@@ -1,5 +1,6 @@
-"""Instagram posting via the Graph API. Token is read from AWS Secrets
-Manager if available, falling back to INSTAGRAM_ACCESS_TOKEN from .env.
+"""Instagram posting via the Graph API. INSTAGRAM_ACCESS_TOKEN from .env is
+used when set (AWS Secrets Manager is skipped entirely); otherwise the token
+is read from AWS Secrets Manager.
 Media-processing poll is bounded by settings.max_media_poll_attempts
 instead of a hardcoded loop."""
 import json
@@ -23,6 +24,13 @@ def _load_token_state():
 
 
 def refresh_instagram_token_if_needed():
+    # A token set in .env wins outright: use it as-is and never touch AWS
+    # Secrets Manager (no read, no auto-refresh write-back). Rotating it is
+    # then a manual .env edit.
+    if settings.instagram_access_token:
+        _state["access_token"] = settings.instagram_access_token
+        return
+
     state = _load_token_state()
     issued_at = datetime.fromisoformat(state["issued_at"])
     age_days = (datetime.now() - issued_at).days

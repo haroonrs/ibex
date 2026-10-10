@@ -16,13 +16,9 @@ prompts/    every LLM prompt as an editable YAML file (core/prompt_loader.py loa
             without touching Python.
 core/       settings (env-var driven), the prompt loader, the complexity-tiered LLM router, the Agno-agent bridge,
             and image-provider config.
-backend/    FastAPI app — same endpoints as the original Flask app. This + frontend/ is the actual deployed solution.
-frontend/   Streamlit CRM-style shell (streamlit_app.py) — a left sidebar module menu (st.navigation), each module
-            its own page under app_pages/ talking to its own backend over HTTP. Today: app_pages/ad_generator.py
-            (this backend). See "Frontend: multi-module shell" below for the pattern and how to add a module.
-scripts/    one-off ops scripts (LinkedIn OAuth re-auth).
-mcp_server/ FUTURE RELEASE ONLY — not part of the current solution (see below). Would expose generate_ads /
-            generate_image / post_to_* as MCP tools, calling the same agents the backend uses.
+backend/    FastAPI app — the deployed service. The UI is the Growth Suite frontend (separate `frontend` repo,
+            Next.js), whose Ad Studio page calls this API through its server-side `/api/ad/*` proxy.
+scripts/    ops scripts: LinkedIn OAuth re-auth, batch runs, App Runner deploy.
 ```
 
 ## LLM router (`core/model_router.py`)
@@ -82,20 +78,16 @@ Using [uv](https://docs.astral.sh/uv/) (recommended — this is how the project 
 uv python install 3.12
 uv venv --python 3.12
 cp .env.example .env   # fill in your keys — see .env.example for what each one does
-uv pip install -r backend/requirements.txt -r frontend/requirements.txt
+uv pip install -r backend/requirements.txt
 
-# backend
 .venv/Scripts/python.exe -m uvicorn backend.main:app --reload   # .venv/bin/python on macOS/Linux
-
-# frontend (separate terminal/host)
-.venv/Scripts/python.exe -m streamlit run frontend/streamlit_app.py
 ```
 
 Or with plain `pip`, once you have Python 3.12 on PATH: swap `uv pip install` for `pip install` and drop the `uv python install`/`uv venv` steps.
 
-The MCP server (`mcp_server/`) is **not** part of this setup — see "MCP server" below.
+For the UI, run the Growth Suite frontend with `AD_GENERATOR_BACKEND_URL` (or `BACKEND_BASE_URL`) pointed at this backend.
 
-**Windows + Smart App Control:** if `.venv\Scripts\python.exe` (or bare `python.exe`) fails with *"An Application Control policy has blocked this file"*, that's Windows 11's Smart App Control blocking the small venv launcher stub (or a Microsoft Store `python.exe` alias) — not a bug here. It can retroactively flag previously-working unsigned executables. Use `.\run.ps1` instead of `.venv\Scripts\python.exe` for every command below (`.\run.ps1 -m uvicorn ...`, `.\run.ps1 -m streamlit run ...`) — it calls the actual Python interpreter underneath directly, which isn't blocked. See `run.ps1`'s header comment for details.
+**Windows + Smart App Control:** if `.venv\Scripts\python.exe` (or bare `python.exe`) fails with *"An Application Control policy has blocked this file"*, that's Windows 11's Smart App Control blocking the small venv launcher stub (or a Microsoft Store `python.exe` alias) — not a bug here. It can retroactively flag previously-working unsigned executables. Use `.\run.ps1` instead of `.venv\Scripts\python.exe` for every command below (`.\run.ps1 -m uvicorn ...`) — it calls the actual Python interpreter underneath directly, which isn't blocked. See `run.ps1`'s header comment for details.
 
 ## Docker
 
@@ -103,11 +95,11 @@ The MCP server (`mcp_server/`) is **not** part of this setup — see "MCP server
 docker compose up --build
 ```
 
-Backend on `:8000`, frontend on `:8501`. Both read `.env`; the frontend is pointed at the backend container via `BACKEND_BASE_URL=http://backend:8000` in `docker-compose.yml`.
+Backend on `:8000`, reading `.env`.
 
-## Deploying to AWS (two independent containers)
+## Deploying to AWS
 
-Backend and frontend deploy as two separate [AWS App Runner](https://aws.amazon.com/apprunner/) services — each gets its own public HTTPS endpoint, no VPC/ALB/subnet setup required. The frontend is reachable from your browser at its own URL; the backend is independently callable as a plain HTTP API at its own URL (e.g. `curl https://<backend-url>/`), which is also what the frontend calls under the hood via `BACKEND_BASE_URL`.
+The backend deploys as an [AWS App Runner](https://aws.amazon.com/apprunner/) service with its own public HTTPS endpoint, no VPC/ALB/subnet setup required. It's a plain HTTP API (e.g. `curl https://<backend-url>/`); point the Growth Suite frontend's `AD_GENERATOR_BACKEND_URL` at it.
 
 Prerequisites: Docker running locally, and an authenticated AWS session (`aws sts get-caller-identity` succeeds — re-run `aws sso login` or set IAM keys first if it doesn't).
 
@@ -116,26 +108,15 @@ Prerequisites: Docker running locally, and an authenticated AWS session (`aws st
 .venv/Scripts/python.exe -m scripts.deploy_apprunner --region us-east-2
 ```
 
-This builds + pushes both images to ECR, creates the IAM role App Runner needs to pull them, and creates (or updates, on re-run) both App Runner services, printing each one's public URL when done. See `scripts/deploy_apprunner.py`'s module docstring for exactly what it does and in what order.
+This builds + pushes the backend image to ECR, creates the IAM role App Runner needs to pull it, and creates (or updates, on re-run) the App Runner service, printing its public URL when done. See `scripts/deploy_apprunner.py`'s module docstring for exactly what it does and in what order.
 
 **Why the backend is pinned to a single instance:** `/generate-image` writes the ad image to local disk, and a later `/post-to-instagram|facebook|linkedin` call reads that same local file before re-uploading it to S3 (`tools/instagram_tool.py` etc.). If the backend ever ran on more than one instance, a later request could land on an instance that never saw that file. The deploy script pins the backend to exactly one App Runner instance to keep that flow correct — outgrowing that means wiring `/generate-image` to upload straight to S3 (`tools/s3_tool.py` already has the upload call, it just isn't in that code path yet) instead of relying on local disk.
 
-Every env var in your `.env` is passed to the backend service as-is; the frontend service only gets `BACKEND_BASE_URL`, pointed at the backend's App Runner URL. CORS is open by default (`CORS_ALLOW_ORIGINS` in `.env`) since this API takes no credentials — tighten it if you don't want that.
-
-## Frontend: multi-module shell
-
-`frontend/streamlit_app.py` is a thin shell: it sets the shared theme (`.streamlit/config.toml`), draws the sidebar brand header, and defines the module list via `st.navigation`/`st.Page` — one entry per module, each pointing at its own file under `frontend/app_pages/`. Today there's one real module (`ad_generator.py`) and one placeholder (`lead_generator.py`, shown so the nav reflects where this is headed — it just says "coming soon").
-
-Each module resolves its **own** backend URL via `frontend/utils/api.py`'s `resolve_backend_url("<MODULE>_BACKEND_URL")` — this project's stated direction is one backend per module, each its own AWS ECS service, so the frontend is built to point different modules at different backend containers rather than assuming a single shared backend. `AD_GENERATOR_BACKEND_URL` falls back to the original `BACKEND_BASE_URL` if unset, so existing `.env` files don't need to change.
-
-**To add a new module** (e.g. once a Lead generator backend exists):
-1. Add `<MODULE>_BACKEND_URL` to `.env`/`.env.example`.
-2. Replace `frontend/app_pages/lead_generator.py`'s placeholder body with the real module UI, calling `resolve_backend_url("LEAD_GENERATOR_BACKEND_URL")` + `make_api(...)` from `frontend/utils/api.py` (same pattern `ad_generator.py` uses) — or add a new `frontend/app_pages/<module>.py` + a new `st.Page(...)` entry in `streamlit_app.py`'s navigation list for a module beyond those two.
-3. No changes needed to the shell itself unless the module needs its own top-level nav section.
+Every env var in your `.env` is passed to the backend service as-is. CORS is open by default (`CORS_ALLOW_ORIGINS` in `.env`) since this API takes no credentials — tighten it if you don't want that.
 
 ## Two run modes
 
-**UI mode** (the Ad generator module, `frontend/app_pages/ad_generator.py`): a human reviews the generated copy and image for each platform, can download any of them (a "Download" button sits under each platform's caption and under the image), and explicitly clicks "Post to Instagram/Facebook/LinkedIn" per platform — nothing posts without that click.
+**UI mode** (the Growth Suite frontend's Ad Studio page): a human reviews the generated copy and image for each platform, can download any of them (a "Download" button sits under each platform's caption and under the image), and explicitly clicks "Post to Instagram/Facebook/LinkedIn" per platform — nothing posts without that click.
 
 **Batch mode** (`scripts/batch_run.py`): unattended end-to-end runs for one or more companies — research, event selection, copy, image, and posting to Instagram/Facebook/LinkedIn — with no human in the loop. Meant to be triggered by an external scheduler (cron, Task Scheduler, a CI job) rather than run interactively.
 
@@ -157,7 +138,7 @@ Beyond organic posting, the Ad generator module (Image & publish tab, "Paid prom
 
 - Every campaign is created in a non-serving state — **`PAUSED`** at the campaign/ad set/ad level on Meta, **`DRAFT`** at the campaign group/campaign/creative level on LinkedIn — regardless of any input. There is no code path that creates a campaign any other way.
 - **Activation is a separate, explicit action, gated by a password checked server-side.** The UI shows the draft's ids and an estimated total spend (daily budget × days), and the "Activate campaign" button stays disabled until you type *something* into the execution-password field. The actual check happens in `backend/main.py` (`/activate-facebook-ad-campaign` / `/activate-linkedin-ad-campaign`, via `_check_execution_password()`) against `CAMPAIGN_EXECUTION_PASSWORD` — using `hmac.compare_digest` — so it can't be bypassed by calling the API directly, and it fails **closed**: if that env var isn't set, activation is blocked entirely, not silently allowed through.
-- The panel itself is hidden unless `ENABLE_PAID_PROMOTION=true` (read by the frontend directly — see `frontend/utils/api.env_flag()`).
+- The panel itself is hidden unless `ENABLE_PAID_PROMOTION=true` (set in the Growth Suite frontend's own env, not here).
 - LinkedIn's ad creative **reuses an existing organic post** (the one produced by clicking "Post to LinkedIn" above) rather than building new Direct Sponsored Content from scratch — simpler, and the UI won't offer to create a LinkedIn draft until you've posted organically first in that session.
 
 **Setup** — this needs its own API access, separate from (and more selective than) the organic-posting credentials already in `.env`:
@@ -193,19 +174,9 @@ Not secrets — plain config, fine as regular env vars either way: `AWS_REGION`,
 
 Every retry loop in the project reads its bound from `.env` instead of a hardcoded number: `MAX_LLM_ATTEMPTS`, `MAX_IMAGE_ATTEMPTS`, `MAX_MEDIA_POLL_ATTEMPTS`.
 
-## MCP server — future release only
-
-`mcp_server/` exists in this repo as scaffolding but is **not part of the current solution**: it isn't started by `docker-compose.yml`, isn't copied into `Dockerfile.backend`'s image, and its one dependency (`mcp`) is deliberately kept out of `backend/requirements.txt` so the setup above never installs it. Nothing in `backend/main.py` imports it. Leave it alone until a future release actually wires it in — see `mcp_server/server.py`'s module docstring before changing that.
-
-To try it anyway, in isolation:
-```bash
-uv pip install -r backend/requirements.txt -r mcp_server/requirements.txt
-.venv/Scripts/python.exe -m mcp_server.server
-```
-
 ## Verified working
 
-Built and smoke-tested with `uv` (Python 3.12, `uv venv` + `uv pip install`): every module byte-compiles and imports cleanly, `core/agno_models.py`'s `agno.models.google.Gemini` / `agno.models.groq.Groq` / `agno.models.openai.OpenAIChat` class names are correct for Agno 3.0.2 (needs the `openai`/`groq` SDKs too — already in `backend/requirements.txt`), and both `uvicorn backend.main:app` and `streamlit run frontend/streamlit_app.py` boot and serve real requests — the backend's startup event even round-tripped real calls to AWS Secrets Manager for the migrated Facebook/LinkedIn tokens. Not yet exercised: a full `/generate` run (real LLM spend) and an actual social-media post.
+Built and smoke-tested with `uv` (Python 3.12, `uv venv` + `uv pip install`): every module byte-compiles and imports cleanly, `core/agno_models.py`'s `agno.models.google.Gemini` / `agno.models.groq.Groq` / `agno.models.openai.OpenAIChat` class names are correct for Agno 3.0.2 (needs the `openai`/`groq` SDKs too — already in `backend/requirements.txt`), and `uvicorn backend.main:app` boots and serves real requests — the backend's startup event even round-tripped real calls to AWS Secrets Manager for the migrated Facebook/LinkedIn tokens. Not yet exercised: a full `/generate` run (real LLM spend) and an actual social-media post.
 
 ## Known gaps / next steps
 

@@ -1,5 +1,6 @@
-"""Facebook Page posting. Token is read from AWS Secrets Manager if
-available, falling back to FACEBOOK_PAGE_TOKEN from .env."""
+"""Facebook Page posting. FACEBOOK_PAGE_TOKEN from .env is used when set
+(AWS Secrets Manager is skipped entirely); otherwise the token is read from
+AWS Secrets Manager."""
 import json
 
 import requests
@@ -15,6 +16,14 @@ def refresh_facebook_token():
     """Loads the current page token from AWS Secrets Manager (if reachable),
     then exchanges it for a long-lived one if FACEBOOK_APP_ID/SECRET are
     set. Call once on app startup."""
+    # A token set in .env wins outright: use it as-is and never touch AWS
+    # Secrets Manager (no read, no exchange-and-save write-back). Rotating
+    # it is then a manual .env edit.
+    if settings.facebook_page_token:
+        _state["page_token"] = settings.facebook_page_token
+        print("[facebook] using FACEBOOK_PAGE_TOKEN from .env (AWS Secrets Manager skipped)")
+        return
+
     raw = get_secret(settings.facebook_secret_name)
     if raw:
         _state["page_token"] = json.loads(raw)["access_token"]

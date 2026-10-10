@@ -130,7 +130,7 @@ class Settings:
         self.backend_port = _int("BACKEND_PORT", 8000)
         self.backend_base_url = os.getenv("BACKEND_BASE_URL", "http://localhost:8000")
         # Origins allowed to call the backend directly from browser JS (the
-        # Streamlit frontend itself calls over server-to-server HTTP, which
+        # Growth Suite frontend calls over server-to-server HTTP, which
         # CORS doesn't apply to — this only matters if something browser-based
         # calls the API from a different origin). "*" is fine for a
         # credential-less API like this one; tighten via CORS_ALLOW_ORIGINS

@@ -21,8 +21,6 @@
 .EXAMPLE
     .\run.ps1 -m uvicorn backend.main:app --reload
 
-.EXAMPLE
-    .\run.ps1 -m streamlit run frontend/streamlit_app.py
 #>
 param(
     [Parameter(ValueFromRemainingArguments = $true)]

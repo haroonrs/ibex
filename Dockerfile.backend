@@ -14,10 +14,6 @@ COPY backend/ backend/
 COPY scripts/ scripts/
 COPY image_config.json privacy_policy.html ./
 
-# mcp_server/ is intentionally NOT copied into this image — it's scaffolding
-# for a future release, not part of the currently deployed solution. See
-# mcp_server/server.py's module docstring.
-
 RUN mkdir -p static
 
 EXPOSE 8000

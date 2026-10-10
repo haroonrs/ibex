@@ -15,14 +15,16 @@ logo (the model can't reproduce an exact brand mark) and, for the "display"
 variant, simulates Instagram's own post-UI chrome (profile row, Follow
 button, caption preview) around the finished poster. Used by
 agents/image_agent.py."""
+import json
 import os
 import random
+import re
 from io import BytesIO
 
 import requests
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from core.prompt_loader import render
+from core.prompt_loader import load_prompt, render
 
 TARGET_W, TARGET_H = 1080, 1350
 
@@ -136,6 +138,97 @@ def _tone_to_style(brand_tone):
 
 
 # ---------------------------------------------------------------------------
+# Creative direction — prompts/creative_directions.yaml. Picks one layout /
+# hero / headline treatment / background (+ palette for generic brands) per
+# run, skipping what the last few runs for the same brand used, so the feed
+# stays varied while a brand's fixed house style keeps it recognisable.
+# ---------------------------------------------------------------------------
+
+_CREATIVE_HISTORY_PATH = os.path.join("static", "creative_history.json")
+
+
+def _norm(text):
+    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+
+def _match_brand(company_name, contact_url):
+    """Returns (brand_key, brand_profile) for the first brand in
+    creative_directions.yaml whose match strings appear in the company name
+    or contact URL, else (None, None)."""
+    haystack = _norm(company_name) + "|" + _norm(contact_url)
+    for key, profile in (load_prompt("creative_directions").get("brands") or {}).items():
+        if any(_norm(m) and _norm(m) in haystack for m in profile.get("match", [])):
+            return key, profile
+    return None, None
+
+
+def _load_creative_history():
+    try:
+        with open(_CREATIVE_HISTORY_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _save_creative_history(history_key, picks):
+    data = load_prompt("creative_directions")
+    size = int(data.get("history_size", 4))
+    history = _load_creative_history()
+    entries = (history.get(history_key) or []) + [picks]
+    history[history_key] = entries[-size:]
+    try:
+        os.makedirs(os.path.dirname(_CREATIVE_HISTORY_PATH), exist_ok=True)
+        with open(_CREATIVE_HISTORY_PATH, "w", encoding="utf-8") as f:
+            json.dump(history, f, indent=2)
+    except Exception as e:
+        print(f"[image] could not save creative history ({e}) — next run may repeat a direction")
+
+
+def _pick_option(options, recent_names):
+    """recent_names is oldest-first. Avoids as many of the most recent picks
+    as the option list allows, so a short list still never repeats the
+    immediately previous choice."""
+    for window in range(len(recent_names), 0, -1):
+        avoid = set(recent_names[-window:])
+        fresh = [o for o in options if o.get("name") not in avoid]
+        if fresh:
+            return random.choice(fresh)
+    return random.choice(options)
+
+
+def _pick_creative_direction(company_name, contact_url, is_festival):
+    """Returns (brand_profile_or_None, direction_text, picks, history_key).
+    picks is {dimension: option name}; the caller records it with
+    _save_creative_history() once the prompt is actually built."""
+    data = load_prompt("creative_directions")
+    brand_key, brand = _match_brand(company_name, contact_url)
+    source = brand or data.get("generic") or {}
+    history_key = brand_key or f"generic:{_norm(company_name)}"
+    recent = _load_creative_history().get(history_key) or []
+
+    dimensions = [("layout", "layouts", "Layout"),
+                  ("hero", "hero_concepts", "Hero imagery"),
+                  ("headline", "headline_treatments", "Headline treatment"),
+                  ("background", "backgrounds", "Background")]
+    if is_festival and source.get("festival_layouts"):
+        # A festival greeting replaces both the layout and hero choice.
+        dimensions = [("festival", "festival_layouts", "Festival direction"),
+                      ("background", "backgrounds", "Background")]
+    if not brand:
+        dimensions.append(("palette", "palettes", "Color palette"))
+
+    picks, lines = {}, []
+    for dim, list_key, label in dimensions:
+        options = source.get(list_key) or []
+        if not options:
+            continue
+        choice = _pick_option(options, [r.get(dim) for r in recent if r.get(dim)])
+        picks[dim] = choice["name"]
+        lines.append(f"- {label}: {choice['desc'].strip()}")
+    return brand, "\n".join(lines), picks, history_key
+
+
+# ---------------------------------------------------------------------------
 # Prompt builder — asks gpt-4o-mini to write the full poster brief
 # (prompts/image_poster_prompt.yaml), falling back to a plain deterministic
 # poster template if that call fails.
@@ -164,6 +257,11 @@ def _build_ai_poster_prompt(company_name, instagram_copy, event_context, company
         event_context, instagram_copy, company_details.get("services", ""), company_name,
     ))
 
+    is_festival = has_real_event and event_context.strip().startswith("[FESTIVAL]")
+    brand, creative_direction, picks, history_key = _pick_creative_direction(company_name, contact_url, is_festival)
+    print(f"[image] creative direction: {picks}")
+    brand_style = (brand or {}).get("style_guide", "").strip() or "(none — choose freely, guided by the creative direction)"
+
     branding_note = (
         "A real company logo and a real photo of a team member will be added afterward in the top-right and "
         "top-left corners. Leave those two corners as plain, uncluttered background only — no logo, no wordmark, "
@@ -188,6 +286,16 @@ def _build_ai_poster_prompt(company_name, instagram_copy, event_context, company
         "Today\", \"Shop Now\", \"Learn More\")."
     )
 
+    # A brand's house style can supply its own wordmark description (when no
+    # real logo file is configured) and a fixed contact footer.
+    if brand and not has_real_branding and brand.get("wordmark"):
+        branding_note = brand["wordmark"].strip()
+    if brand and brand.get("footer"):
+        cta_note = brand["footer"].strip() + (
+            f" Directly above the footer band, add one short call-to-action line as plain text (no button, no "
+            f"box, no arrow) ending with this exact URL: {contact_url}" if contact_url else ""
+        )
+
     system_prompt, user_prompt = render(
         "image_poster_prompt",
         company_name=company_name,
@@ -202,10 +310,17 @@ def _build_ai_poster_prompt(company_name, instagram_copy, event_context, company
         backdrop_hint=backdrop_hint,
         branding_note=branding_note,
         cta_note=cta_note,
+        brand_style=brand_style,
+        creative_direction=creative_direction or "(none)",
     )
     try:
         agent = build_agno_agent(complexity="high", instructions=system_prompt)
         result = agent.run(user_prompt)
+        # Agno reports a failed model call (e.g. out of credits) as a normal
+        # result whose content is the error text, rather than raising — don't
+        # let that error text become the poster prompt.
+        if str(getattr(result, "status", "")).upper().endswith("ERROR"):
+            raise RuntimeError(getattr(result, "content", None) or "Agno run failed")
         raw = getattr(result, "content", None) or str(result)
     except Exception as e:
         print(f"[image] Agno path unavailable ({e}) — using model_router fallback")
@@ -213,6 +328,7 @@ def _build_ai_poster_prompt(company_name, instagram_copy, event_context, company
     poster_prompt = raw.strip().strip('"').strip("'").strip()
     if not poster_prompt:
         raise ValueError("empty poster prompt")
+    _save_creative_history(history_key, picks)
     return poster_prompt
 
 
@@ -240,6 +356,22 @@ def _fallback_poster_prompt(company_name, instagram_copy, event_context, company
         if contact_url else
         "A clear call-to-action button near the bottom."
     )
+    is_festival = (event_context or "").strip().startswith("[FESTIVAL]")
+    brand, direction, _, _ = _pick_creative_direction(company_name, contact_url, is_festival)
+    if brand:
+        # Brand house style replaces the generic keyword scene + tone style,
+        # which would otherwise contradict it (e.g. a night skyline vs. a
+        # light, airy brand look).
+        flat = lambda t: " ".join((t or "").split())
+        if not has_real_branding and brand.get("wordmark"):
+            branding_part = flat(brand["wordmark"])
+        if brand.get("footer"):
+            cta_part = flat(brand["footer"])
+        return (
+            f"A finished vertical advertising poster for {company_name}. {headline_part} {branding_part} "
+            f"{cta_part} {flat(brand.get('style_guide'))} Creative direction: {flat(direction)} "
+            "Sharp legible typography, full bleed edge-to-edge, natural undistorted figures."
+        )
     return (
         f"A finished vertical advertising poster for {company_name}, set against {scene}. "
         f"{headline_part} {branding_part} "

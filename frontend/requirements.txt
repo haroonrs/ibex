@@ -1,4 +1,0 @@
-streamlit>=1.39
-requests>=2.32
-python-dotenv>=1.0
-pandas>=2.0

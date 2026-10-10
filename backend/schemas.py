@@ -1,5 +1,5 @@
 """Pydantic request/response models for the FastAPI backend. Field names
-match the original Flask app's JSON contracts so the frontend/MCP layers
+match the original Flask app's JSON contracts so the frontend
 don't need to know anything changed under the hood."""
 from typing import Optional
 
