@@ -8,10 +8,10 @@ pyyaml
 groq
 openai
 ollama
-google-search-results
+ddgs
+trafilatura
 requests
 beautifulsoup4
 scrapling[fetchers]
 crawl4ai
 playwright
-psycopg[binary]

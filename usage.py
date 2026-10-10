@@ -1,7 +1,7 @@
-"""Per-run usage accounting: LLM tokens, paid API calls and an estimated cost.
+"""Per-run usage accounting: LLM tokens, API calls and an estimated cost.
 
 A ``RunUsage`` is created for each sourcing run and made current with
-``track_usage``. Paid API calls (SerpAPI, Google Places) are counted where they
+``track_usage``. API calls (web searches, directory pages, Google Places) are counted where they
 happen via ``count_call``; agent runs add their token metrics via ``add_tokens``.
 Counting is thread-safe because enrichment batches run in parallel.
 
@@ -18,11 +18,13 @@ from typing import Any, Iterator, Optional
 
 from config.settings import get_settings
 
-# Paid API calls counted per run, with the setting holding each one's unit price.
-CALL_PRICES = {
-    "serpapi_searches": "SERPAPI_COST_PER_SEARCH",
-    "places_text_searches": "GOOGLE_PLACES_TEXT_SEARCH_COST",
-    "places_details": "GOOGLE_PLACES_DETAILS_COST",
+# API calls counted per run, with the setting holding each one's unit price
+# (None = free: SearXNG/DDGS searches, Yellow Pages and OpenStreetMap pages).
+CALL_PRICES: dict[str, Optional[str]] = {
+    "free_searches": None,
+    "directory_pages": None,
+    "tavily_searches": "TAVILY_COST_PER_SEARCH",
+    "brave_searches": "BRAVE_COST_PER_SEARCH",
 }
 
 
@@ -63,7 +65,7 @@ class RunUsage:
                 + self.output_tokens * prices.get("output", 0)
             ) / 1_000_000
             calls = dict(self.calls)
-            api_cost = sum(calls.get(kind, 0) * getattr(settings, price) for kind, price in CALL_PRICES.items())
+            api_cost = sum(calls.get(kind, 0) * getattr(settings, price) for kind, price in CALL_PRICES.items() if price)
             return {
                 "model": self.model,
                 "llm_priced": bool(prices),

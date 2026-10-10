@@ -5,33 +5,6 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 
-class BusinessResearch(BaseModel):
-    business_name: str
-    location: str
-    services: List[str]
-    icp: str = Field(
-        description=(
-            "Narrative description of the business's ideal customers - the types of "
-            "people or OTHER small businesses who would buy its services. This is about "
-            "who the target business SELLS TO, never businesses that do the same thing "
-            "as the target itself (no competitors)."
-        )
-    )
-    icp_categories: List[str] = Field(
-        description=(
-            "3-6 concrete, generic small-business or consumer categories that are this "
-            "business's customers, phrased as short searchable terms (e.g. for a tax "
-            "consultancy: 'restaurants', 'hair salons', 'medical clinics', 'retail "
-            "stores'; for a marketing agency: 'law firms', 'gyms', 'real estate agents'). "
-            "These are used verbatim as search queries to find leads, so they must never "
-            "be the target business's own category or a synonym of it."
-        )
-    )
-    branding_notes: Optional[str] = Field(
-        default=None, description="Notable branding, tone, or positioning details"
-    )
-
-
 class CampaignTarget(BaseModel):
     """User-controlled market segment passed to the sourcing agents."""
 
@@ -67,6 +40,8 @@ class LeadSource(BaseModel):
     business_address: Optional[str] = None
     city: Optional[str] = None
     public_phone: Optional[str] = None
+    # An email the directory itself publishes (OpenStreetMap).
+    public_email: Optional[str] = None
     google_place_id: Optional[str] = None
     google_maps_url: Optional[str] = None
     rating: Optional[float] = None
@@ -82,10 +57,6 @@ class LeadSource(BaseModel):
             "additional pages/steps to combine to reach an actual lead's contact info."
         ),
     )
-
-
-class LeadSourceList(BaseModel):
-    sources: List[LeadSource]
 
 
 class Lead(BaseModel):
@@ -146,20 +117,13 @@ class RunSummary(BaseModel):
     stopped_early: bool = False
 
 
-class SourcingCampaignResponse(BaseModel):
-    campaign: CampaignTarget
-    lead_sources: List[LeadSource]
-    leads: List[Lead]
-    run_summary: RunSummary
-
-
 class DiscoveryOptions(BaseModel):
     """Controls deterministic V2 candidate discovery before LLM enrichment."""
 
     # Provider names intentionally remain open-ended. Each provider adapter emits
     # the same Candidate contract before normalization into LeadSource.
     providers: List[str] = Field(
-        default_factory=lambda: ["google_places", "web_search", "yellow_pages", "chambers"],
+        default_factory=lambda: ["yellow_pages", "openstreetmap", "web_search", "chambers"],
         min_length=1,
     )
     oversampling_factor: int = Field(default=3, ge=1, le=10)
@@ -170,11 +134,11 @@ class DiscoveryOptions(BaseModel):
     # Enrichment batches researched at the same time. Higher is faster but
     # uses more of the LLM's tokens-per-minute allowance at once.
     enrichment_concurrency: int = Field(default=4, ge=1, le=8)
-    # One web search per business for its owner/decision maker (a paid
-    # SerpAPI call each). Off = faster and cheaper, no decision makers.
+    # Per business: its team/about page plus web searches for its owner or
+    # decision maker (free search engines). Off = faster, no decision makers.
     find_decision_makers: bool = True
     # When a business's website shows no email, one web search for
-    # "@its-domain" (a paid SerpAPI call) to find one published elsewhere.
+    # "@its-domain" to find one published elsewhere.
     search_for_emails: bool = True
 
 

@@ -16,7 +16,9 @@ import requests
 
 from config.settings import get_settings
 from schemas import CampaignTarget, DiscoveryMetrics, DiscoveryOptions, LeadSource
-from tools.google_places import google_places_error
+from tools.openstreetmap import search_openstreetmap
+from tools.search_chain import search as web_search_results
+from tools.yellow_pages import PAGE_SIZE as YELLOW_PAGES_PAGE_SIZE, search_yellow_pages
 from usage import count_call, submit_in_context
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,7 @@ class DiscoveryQuery:
     location: str
     # State/region added to the search text so "Irvine" means Irvine, California.
     region: str = ""
+    country: str = ""
 
     @property
     def place(self) -> str:
@@ -52,6 +55,10 @@ class Candidate:
     business_status: Optional[str] = None
     business_types: list[str] | None = None
     evidence_urls: list[str] | None = None
+    email: Optional[str] = None
+    # A directory/map entry for one business (not a web page that might be a
+    # list or an article).
+    structured: bool = False
 
 
 PageCursor = str | int | None
@@ -63,15 +70,13 @@ ProviderFetcher = Callable[
 ProgressCallback = Callable[[dict[str, Any]], None]
 
 
-DIRECTORY_DOMAINS = {
-    "yellow_pages": "yellowpages.com",
-    "sulekha": "sulekha.com",
-}
-# A Yellow Pages result is one business only on its listing page (/mip/);
-# others are category pages ("Best 30 Dentists in Irvine").
-YELLOW_PAGES_LISTING = "/mip/"
-# Google Maps through SerpAPI returns up to 20 businesses per page.
-MAPS_PAGE_SIZE = 20
+# Directory sites: a business's page there is not its own website.
+DIRECTORY_HOSTS = (
+    "yellowpages.com", "sulekha.com", "openstreetmap.org", "google.com",
+    # Pages Yellow Pages hosts for listed businesses.
+    "localsearch.com", "placeweb.site", "yp.com",
+)
+DIRECTORY_PROVIDERS = {"yellow_pages", "openstreetmap", "sulekha", "chambers"}
 
 # Sites whose pages describe many businesses (reviews, delivery, listicles,
 # news): a result there is never one business's own page.
@@ -97,6 +102,11 @@ LISTICLE_TITLE = re.compile(
 
 def _host(url: str) -> str:
     return urlparse(url).netloc.lower().removeprefix("www.")
+
+
+def _is_own_site(url: str) -> bool:
+    host = _host(url)
+    return bool(host) and not any(host == d or host.endswith(f".{d}") for d in DIRECTORY_HOSTS)
 
 
 def is_listing_or_article(candidate: "Candidate") -> bool:
@@ -126,6 +136,7 @@ def build_discovery_plan(
             category=category,
             location=location,
             region=region if region and region.lower() not in location.lower() else "",
+            country=campaign.country,
         )
         for location in locations
         for category in categories
@@ -134,214 +145,110 @@ def build_discovery_plan(
     return queries[: options.max_queries]
 
 
-def _google_places_fetch(
+US_COUNTRIES = {"united states", "usa", "us", "united states of america"}
+
+
+def _yellow_pages_fetch(
     query: DiscoveryQuery,
     cursor: PageCursor,
     page_size: int,
 ) -> tuple[list[Candidate], PageCursor, Optional[str]]:
-    api_key = get_settings().GOOGLE_PLACES_API_KEY
-    if not api_key:
-        return [], None, "GOOGLE_PLACES_API_KEY is not configured"
-
-    params = {"query": f"{query.category} in {query.place}", "key": api_key}
-    if isinstance(cursor, str):
-        # Google documents a short activation delay for next_page_token.
-        time.sleep(2)
-        params = {"pagetoken": cursor, "key": api_key}
-    try:
-        response = requests.get(
-            "https://maps.googleapis.com/maps/api/place/textsearch/json",
-            params=params,
-            timeout=REQUEST_TIMEOUT,
+    """Businesses from Yellow Pages search pages (US only, free): 30 per page,
+    almost all with a phone number."""
+    if query.country and query.country.strip().lower() not in US_COUNTRIES:
+        return [], None, None
+    page = int(cursor or 1)
+    businesses, error = search_yellow_pages(query.category, query.place, page)
+    if error:
+        return [], None, error
+    candidates = [
+        Candidate(
+            provider=query.provider,
+            name=item["name"],
+            url=item["website"] or item["listing_url"] or "",
+            category=query.category,
+            city=query.location,
+            address=item["address"],
+            phone=item["phone"],
+            business_types=item["categories"],
+            evidence_urls=[u for u in (item["listing_url"], item["website"]) if u],
+            structured=True,
         )
-        response.raise_for_status()
-        payload = response.json()
-    except (requests.RequestException, ValueError) as exc:
-        return [], None, str(exc)
-    if payload.get("status") not in ("OK", "ZERO_RESULTS"):
-        status = payload.get("status", "Places error")
-        return [], None, google_places_error(status, payload.get("error_message"))
-    # Counted only once Google accepted the request (denied calls aren't billed).
-    count_call("places_text_searches")
-
-    items = payload.get("results", [])[:page_size]
-    place_ids = [item.get("place_id") for item in items if item.get("place_id")]
-    # Detail lookups are independent, so they run in parallel (one at a time
-    # made Places the slowest provider).
-    count_call("places_details", len(place_ids))
-    workers = max(1, min(get_settings().PLACES_DETAILS_CONCURRENCY, len(place_ids) or 1))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        details_by_id = dict(zip(place_ids, pool.map(lambda pid: _place_details(pid, api_key), place_ids)))
-
-    candidates: list[Candidate] = []
-    for item in items:
-        place_id = item.get("place_id")
-        details = details_by_id.get(place_id, {}) if place_id else {}
-        url = details.get("website") or details.get("url")
-        candidates.append(
-            Candidate(
-                provider=query.provider,
-                name=item.get("name") or details.get("name") or "",
-                url=url or "",
-                category=query.category,
-                city=query.location,
-                address=item.get("formatted_address"),
-                phone=details.get("formatted_phone_number"),
-                place_id=place_id,
-                maps_url=details.get("url"),
-                rating=item.get("rating"),
-                review_count=item.get("user_ratings_total"),
-                business_status=item.get("business_status") or details.get("business_status"),
-                business_types=item.get("types") or details.get("types") or [],
-                evidence_urls=[value for value in (details.get("url"), url) if value],
-            )
-        )
-    return candidates, payload.get("next_page_token"), None
+        for item in businesses
+    ]
+    has_more = len(businesses) >= YELLOW_PAGES_PAGE_SIZE
+    return candidates, (page + 1 if has_more else None), None
 
 
-def _place_details(place_id: str, api_key: str) -> dict[str, Any]:
-    try:
-        response = requests.get(
-            "https://maps.googleapis.com/maps/api/place/details/json",
-            params={
-                "place_id": place_id,
-                "fields": "name,website,formatted_phone_number,url,business_status,types",
-                "key": api_key,
-            },
-            timeout=REQUEST_TIMEOUT,
-        )
-        response.raise_for_status()
-        payload = response.json()
-    except (requests.RequestException, ValueError):
-        logger.warning("V2 Places detail lookup failed for %s", place_id)
-        return {}
-    return payload.get("result", {}) if payload.get("status") == "OK" else {}
-
-
-def _serp_maps_fetch(
+def _openstreetmap_fetch(
     query: DiscoveryQuery,
     cursor: PageCursor,
     page_size: int,
 ) -> tuple[list[Candidate], PageCursor, Optional[str]]:
-    """Google Maps results through SerpAPI: individual businesses with phone,
-    website and Google place ID, up to 20 per search. (A plain Google search
-    for "restaurants Irvine" returns list pages such as "THE 10 BEST
-    Restaurants in Irvine" instead of restaurants.)"""
-    api_key = get_settings().SERP_API_KEY
-    if not api_key:
-        return [], None, "SERP_API_KEY is not configured"
-    start = int(cursor or 0)
-    count_call("serpapi_searches")
-    try:
-        response = requests.get(
-            "https://serpapi.com/search.json",
-            params={
-                "engine": "google_maps",
-                "type": "search",
-                "q": f"{query.category} in {query.place}",
-                "start": start,
-                "api_key": api_key,
-            },
-            timeout=get_settings().SERPAPI_TIMEOUT_SECONDS,
+    """Businesses mapped in OpenStreetMap (worldwide, free), one page."""
+    place = ", ".join(part for part in (query.place, query.country) if part)
+    businesses, error = search_openstreetmap(query.category, place)
+    if error:
+        return [], None, error
+    candidates = [
+        Candidate(
+            provider=query.provider,
+            name=item["name"],
+            url=item["website"] or item["osm_url"],
+            category=query.category,
+            city=query.location,
+            address=item["address"],
+            phone=item["phone"],
+            email=item["email"],
+            business_types=item["types"],
+            evidence_urls=[u for u in (item["osm_url"], item["website"]) if u],
+            structured=True,
         )
-        response.raise_for_status()
-        payload = response.json()
-    except (requests.RequestException, ValueError) as exc:
-        return [], None, str(exc)
-    if payload.get("error"):
-        # SerpAPI reports an empty result page as an error.
-        if "hasn't returned any results" in str(payload["error"]):
-            return [], None, None
-        return [], None, str(payload["error"])
-
-    results = payload.get("local_results") or []
-    candidates = []
-    # The whole page is kept: the search costs the same however many are used.
-    for item in results:
-        website = item.get("website") or ""
-        maps_url = f"https://www.google.com/maps/place/?q=place_id:{item['place_id']}" if item.get("place_id") else None
-        candidates.append(
-            Candidate(
-                provider=query.provider,
-                name=item.get("title") or "",
-                # Maps-only businesses are still worth a website lookup in enrichment.
-                url=website or maps_url or "",
-                category=query.category,
-                city=query.location,
-                address=item.get("address"),
-                phone=item.get("phone"),
-                place_id=item.get("place_id"),
-                maps_url=maps_url,
-                rating=item.get("rating"),
-                review_count=item.get("reviews"),
-                business_status="CLOSED_PERMANENTLY" if "permanently closed" in str(item.get("open_state", "")).lower() else None,
-                business_types=item.get("types") or ([item["type"]] if item.get("type") else []),
-                evidence_urls=[value for value in (maps_url, website) if value],
-            )
-        )
-    has_more = bool((payload.get("serpapi_pagination") or {}).get("next")) and len(results) >= MAPS_PAGE_SIZE
-    return candidates, (start + MAPS_PAGE_SIZE if has_more else None), None
+        for item in businesses
+    ]
+    return candidates, None, None
 
 
-def _serp_fetch(
+def _web_search_fetch(
     query: DiscoveryQuery,
     cursor: PageCursor,
     page_size: int,
 ) -> tuple[list[Candidate], PageCursor, Optional[str]]:
-    api_key = get_settings().SERP_API_KEY
-    if not api_key:
-        return [], None, "SERP_API_KEY is not configured"
-    page = int(cursor or 0)
-
+    """Organic results from the free search chain (SearXNG, DDGS, ...). List
+    pages and articles among them are rejected later."""
+    page = int(cursor or 1)
     region = f" {query.region}" if query.region else ""
-    if query.provider in DIRECTORY_DOMAINS:
-        search_query = f'site:{DIRECTORY_DOMAINS[query.provider]} "{query.category}" "{query.location}"{region}'
+    if query.provider == "sulekha":
+        search_query = f'site:sulekha.com "{query.category}" "{query.location}"{region}'
     elif query.provider == "chambers":
         search_query = f'"{query.category}" "{query.location}"{region} chamber of commerce directory'
     else:
         search_query = f'"{query.category}" "{query.location}"{region} business contact'
-    count_call("serpapi_searches")
-    try:
-        response = requests.get(
-            "https://serpapi.com/search.json",
-            params={
-                "q": search_query,
-                "api_key": api_key,
-                "engine": "google",
-                "num": page_size,
-                "start": page * page_size,
-            },
-            timeout=get_settings().SERPAPI_TIMEOUT_SECONDS,
-        )
-        response.raise_for_status()
-        payload = response.json()
-    except (requests.RequestException, ValueError) as exc:
-        return [], None, str(exc)
-    if payload.get("error"):
-        return [], None, str(payload["error"])
-
-    results = payload.get("organic_results", [])[:page_size]
+    results, error = web_search_results(search_query, page_size, page)
+    if error:
+        return [], None, error
     candidates = [
         Candidate(
             provider=query.provider,
-            name=item.get("title") or "",
-            url=item.get("link") or "",
+            name=item["title"],
+            url=item["link"],
             category=query.category,
             city=query.location,
-            evidence_urls=[item["link"]] if item.get("link") else [],
+            evidence_urls=[item["link"]],
         )
         for item in results
     ]
-    next_page = page + 1 if len(results) == page_size else None
+    next_page = page + 1 if len(results) >= page_size else None
     return candidates, next_page, None
 
 
 def _candidate_key(candidate: Candidate) -> str:
     if candidate.place_id:
         return f"place:{candidate.place_id}"
-    host = urlparse(candidate.url).netloc.lower().removeprefix("www.")
-    is_directory = candidate.provider in {*DIRECTORY_DOMAINS, "chambers"}
-    if host and not is_directory and host != "google.com" and not host.endswith("google.com"):
+    host = _host(candidate.url)
+    on_directory = any(host == d or host.endswith(f".{d}") for d in DIRECTORY_HOSTS)
+    # Chamber results are pages on the chamber's site, not the business's.
+    if host and not on_directory and candidate.provider not in {"chambers", "sulekha"}:
         return f"domain:{host}"
     normalized = "".join(ch for ch in candidate.name.lower() if ch.isalnum())
     location = "".join(ch for ch in candidate.city.lower() if ch.isalnum())
@@ -360,6 +267,7 @@ def _to_source(candidate: Candidate, campaign_id: str) -> LeadSource:
         business_address=candidate.address,
         city=candidate.city,
         public_phone=candidate.phone,
+        public_email=candidate.email,
         google_place_id=candidate.place_id,
         google_maps_url=candidate.maps_url,
         rating=candidate.rating,
@@ -370,7 +278,7 @@ def _to_source(candidate: Candidate, campaign_id: str) -> LeadSource:
         verification_status="discovered",
         stitching_instructions=(
             "Use this public directory result to locate and verify the official business website."
-            if candidate.provider in {*DIRECTORY_DOMAINS, "chambers"}
+            if candidate.provider in DIRECTORY_PROVIDERS and not _is_own_site(candidate.url)
             else "Inspect the official Contact or About page for contact details."
         ),
     )
@@ -395,11 +303,11 @@ def discover_sources_v2(
         queries_planned=len(plan),
     )
     fetchers = provider_fetchers or {
-        "google_places": _google_places_fetch,
-        "web_search": _serp_maps_fetch,
-        "yellow_pages": _serp_fetch,
-        "chambers": _serp_fetch,
-        "sulekha": _serp_fetch,
+        "yellow_pages": _yellow_pages_fetch,
+        "openstreetmap": _openstreetmap_fetch,
+        "web_search": _web_search_fetch,
+        "chambers": _web_search_fetch,
+        "sulekha": _web_search_fetch,
     }
     accepted: dict[str, Candidate] = {}
     provider_counts: Counter[str] = Counter()
@@ -430,11 +338,9 @@ def discover_sources_v2(
             if (candidate.business_status or "").upper() in {"CLOSED_PERMANENTLY", "CLOSED"}:
                 rejected["closed_business"] += 1
                 continue
-            if candidate.provider == "yellow_pages" and YELLOW_PAGES_LISTING not in candidate.url:
-                rejected["directory_category_page"] += 1
-                continue
-            # Map results are single businesses; web results may be lists or articles.
-            if not candidate.place_id and is_listing_or_article(candidate):
+            # Map and directory entries are single businesses; web results
+            # may be lists or articles.
+            if not (candidate.place_id or candidate.structured) and is_listing_or_article(candidate):
                 rejected["list_or_article"] += 1
                 continue
             key = _candidate_key(candidate)
@@ -478,7 +384,7 @@ def discover_sources_v2(
             cursor = next_cursor
         return pages
 
-    # The plan is ordered by source priority (Google Places first). Queries run
+    # The plan is ordered by source priority (providers in the order given). Queries run
     # in parallel chunks, and each chunk's results are merged in plan order, so
     # higher-priority sources still fill the target first; no further chunk
     # starts once the target is reached.

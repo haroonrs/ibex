@@ -13,7 +13,7 @@ class DiscoveryV2Tests(unittest.TestCase):
             industries=["Restaurants"],
             subcategories=["Coffee shops"],
         )
-        options = DiscoveryOptions(providers=["google_places", "yellow_pages"], max_queries=20)
+        options = DiscoveryOptions(providers=["openstreetmap", "yellow_pages"], max_queries=20)
 
         plan = build_discovery_plan(campaign, options)
 
@@ -53,18 +53,18 @@ class DiscoveryV2Tests(unittest.TestCase):
         self.assertEqual(metrics.rejection_counts, {"duplicate": 1, "missing_name": 1})
         self.assertTrue(metrics.exhausted_before_target)
 
-    def test_google_places_candidates_are_distinct_by_place_id(self):
+    def test_candidates_with_a_place_id_are_distinct_by_it(self):
         campaign = CampaignTarget(cities_or_areas=["Irvine"], industries=["Restaurants"])
-        options = DiscoveryOptions(providers=["google_places"], max_pages_per_query=1)
+        options = DiscoveryOptions(providers=["openstreetmap"], max_pages_per_query=1)
 
         def fake_fetcher(query, page, page_size):
             return [
-                Candidate("google_places", "One", "https://google.com/maps/one", query.category, query.location, place_id="one"),
-                Candidate("google_places", "Two", "https://google.com/maps/two", query.category, query.location, place_id="two"),
+                Candidate("openstreetmap", "One", "https://google.com/maps/one", query.category, query.location, place_id="one"),
+                Candidate("openstreetmap", "Two", "https://google.com/maps/two", query.category, query.location, place_id="two"),
             ], None, None
 
         sources, metrics = discover_sources_v2(
-            campaign, 10, 2, options, {"google_places": fake_fetcher}
+            campaign, 10, 2, options, {"openstreetmap": fake_fetcher}
         )
 
         self.assertEqual(len(sources), 2)
@@ -95,30 +95,29 @@ class DiscoveryV2Tests(unittest.TestCase):
 
     def test_searches_name_the_state_with_the_city(self):
         campaign = CampaignTarget(state="California", cities_or_areas=["Irvine"], industries=["Dentists"])
-        plan = build_discovery_plan(campaign, DiscoveryOptions(providers=["google_places"]))
+        plan = build_discovery_plan(campaign, DiscoveryOptions(providers=["openstreetmap"]))
         self.assertEqual(plan[0].place, "Irvine, California")
         statewide = build_discovery_plan(CampaignTarget(state="California", industries=["Dentists"]),
-                                         DiscoveryOptions(providers=["google_places"]))
+                                         DiscoveryOptions(providers=["openstreetmap"]))
         self.assertEqual(statewide[0].place, "California")
 
-    def test_yellow_pages_category_pages_are_rejected(self):
+    def test_directory_entries_skip_the_listicle_filter_but_web_results_do_not(self):
         campaign = CampaignTarget(cities_or_areas=["Irvine"], industries=["Dentists"])
 
         def fake_fetcher(query, page, page_size):
             return [
-                Candidate("yellow_pages", "Best 30 Dentists in Irvine", "https://www.yellowpages.com/irvine-ca/dentists",
-                          query.category, query.location),
-                Candidate("yellow_pages", "Alpha Dental", "https://www.yellowpages.com/irvine-ca/mip/alpha-dental-1",
-                          query.category, query.location),
+                # A real business whose name merely starts with "Best".
+                Candidate(query.provider, "Best Smile Dental", "https://bestsmile.com", query.category, query.location,
+                          phone="(949) 555-0100", structured=query.provider == "yellow_pages"),
             ], None, None
 
         sources, metrics = discover_sources_v2(
-            campaign, 10, 2, DiscoveryOptions(providers=["yellow_pages"], max_pages_per_query=1),
-            {"yellow_pages": fake_fetcher},
+            campaign, 10, 2, DiscoveryOptions(providers=["yellow_pages", "web_search"], max_pages_per_query=1),
+            {"yellow_pages": fake_fetcher, "web_search": fake_fetcher},
         )
 
-        self.assertEqual([s.source_name for s in sources], ["Alpha Dental"])
-        self.assertEqual(metrics.rejection_counts, {"directory_category_page": 1})
+        self.assertEqual([(s.source_name, s.source_type) for s in sources], [("Best Smile Dental", "yellow_pages")])
+        self.assertEqual(metrics.rejection_counts, {"list_or_article": 1})
 
     def test_lists_articles_and_aggregators_are_rejected(self):
         campaign = CampaignTarget(cities_or_areas=["Irvine"], industries=["Restaurants"])
@@ -173,10 +172,10 @@ class DiscoveryV2Tests(unittest.TestCase):
     def test_higher_priority_sources_fill_the_target_first(self):
         campaign = CampaignTarget(cities_or_areas=["Irvine"], industries=["Dentists"])
 
-        def slow_places(query, page, page_size):
+        def slow_osm(query, page, page_size):
             import time
             time.sleep(0.05)  # finishes after the web search
-            return [Candidate("google_places", f"Place {i}", f"https://place{i}.com", query.category,
+            return [Candidate("openstreetmap", f"Place {i}", f"https://place{i}.com", query.category,
                               query.location, place_id=f"p{i}") for i in range(3)], None, None
 
         def fast_web(query, page, page_size):
@@ -184,9 +183,9 @@ class DiscoveryV2Tests(unittest.TestCase):
                               query.location) for i in range(3)], None, None
 
         sources, _ = discover_sources_v2(
-            campaign, 3, 3, DiscoveryOptions(providers=["google_places", "web_search"], oversampling_factor=1,
+            campaign, 3, 3, DiscoveryOptions(providers=["openstreetmap", "web_search"], oversampling_factor=1,
                                              max_pages_per_query=1),
-            {"google_places": slow_places, "web_search": fast_web},
+            {"openstreetmap": slow_osm, "web_search": fast_web},
         )
 
         self.assertEqual([s.source_name for s in sources], ["Place 0", "Place 1", "Place 2"])

@@ -1,10 +1,7 @@
 """Shared contact-extraction logic: pulls emails, phone numbers, and LinkedIn
 URLs out of a page's HTML using (in order of confidence) schema.org JSON-LD,
 the page footer, and - only if both come up empty - a full-page text/link
-scan. Used internally by tools/contact_scraper.py, and re-exposed as a
-standalone runnable script by the contact-extraction Agno skill
-(skills/contact-extraction/scripts/extract_contacts.py) so any agent can
-invoke the same logic directly."""
+scan. Used by tools/contact_scraper.py and V2 enrichment."""
 
 import json
 import re
@@ -26,6 +23,8 @@ _NOT_EMAIL_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".css",
 _NOT_CONTACT_DOMAINS = (
     "example.com", "domain.com", "email.com", "yourdomain.com", "sentry.io", "sentry-next.wixpress.com",
     "wixpress.com", "wix.com", "squarespace.com", "godaddy.com", "schema.org", "w3.org",
+    # Directories' own addresses on the pages they host for listed businesses.
+    "yellowpages.com", "yp.com", "thryv.com", "localsearch.com", "placeweb.site",
 )
 
 
@@ -34,7 +33,8 @@ def clean_email(value: str) -> str | None:
     email = value.strip().strip(".,;:'\"<>()[]").lower()
     if email.startswith("mailto:"):
         email = email[7:]
-    if email.count("@") != 1 or email.endswith(_NOT_EMAIL_SUFFIXES):
+    # mailto: links aren't regex-checked, and some sites mask addresses ("pr***@***.com").
+    if email.count("@") != 1 or email.endswith(_NOT_EMAIL_SUFFIXES) or not EMAIL_RE.fullmatch(email):
         return None
     local, domain = email.split("@")
     if not local or "." not in domain or any(domain == d or domain.endswith(f".{d}") for d in _NOT_CONTACT_DOMAINS):

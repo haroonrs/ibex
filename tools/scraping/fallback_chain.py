@@ -3,6 +3,9 @@ the first one that returns HTML with enough visible text to be useful.
 Bounded by SCRAPER_MAX_ATTEMPTS so a bad URL can never cycle through engines
 indefinitely."""
 
+from collections import OrderedDict
+import threading
+import time
 from typing import List
 
 from agno.utils.log import log_warning
@@ -29,12 +32,34 @@ _ENGINES: List[FetchEngine] = [
 ]
 
 
+# Recently fetched pages: enrichment reads a home page for contacts and again
+# for its team links, and several sources can share a website.
+_CACHE_TTL_SECONDS = 900
+_CACHE_SIZE = 300
+_cache: "OrderedDict[str, tuple[float, FetchResult]]" = OrderedDict()
+_cache_lock = threading.Lock()
+
+
 def _has_useful_content(html: str) -> bool:
     text = BeautifulSoup(html, "html.parser").get_text(separator=" ", strip=True)
     return len(text) >= _MIN_USEFUL_TEXT_CHARS
 
 
 def fetch_with_fallback(url: str) -> FetchResult:
+    with _cache_lock:
+        hit = _cache.get(url)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
+    result = _fetch(url)
+    if result.success:
+        with _cache_lock:
+            _cache[url] = (time.monotonic() + _CACHE_TTL_SECONDS, result)
+            while len(_cache) > _CACHE_SIZE:
+                _cache.popitem(last=False)
+    return result
+
+
+def _fetch(url: str) -> FetchResult:
     max_attempts = max(1, get_settings().SCRAPER_MAX_ATTEMPTS)
     engines = _ENGINES[:max_attempts]
 

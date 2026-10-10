@@ -19,8 +19,10 @@ from urllib.parse import urlparse
 from agents import build_lead_extractor_agent
 from config.settings import get_settings
 from schemas import CampaignTarget, Lead, LeadList, LeadSource
-from tools import discover_contact_pages, scrape_contacts, web_search
+from tools import discover_contact_pages, scrape_contacts
 from tools.contact_extraction import EMAIL_RE, clean_email, is_linkedin_url
+from tools.people_pages import people_page
+from tools.search_chain import search as web_search_results
 from usage import current_usage, submit_in_context
 
 logger = logging.getLogger(__name__)
@@ -30,8 +32,17 @@ NOT_OWN_SITE = (
     "google.com", "yellowpages.com", "sulekha.com", "yelp.com", "facebook.com", "instagram.com",
     "linkedin.com", "twitter.com", "x.com", "bbb.org", "mapquest.com", "angi.com", "nextdoor.com",
     "tripadvisor.com", "chamberofcommerce.com", "manta.com", "zoominfo.com", "bizapedia.com",
+    # Pages Yellow Pages hosts for listed businesses, and OpenStreetMap.
+    "localsearch.com", "placeweb.site", "yp.com", "openstreetmap.org",
 )
+# What the model sometimes writes when it has no person to name.
+PLACEHOLDER_NAMES = {"unknown", "n/a", "na", "none", "null", "not available", "not found", "owner", "manager"}
 MAX_CONTACT_PAGES = 2
+# Mailbox names of a business's general address (vs. a named person's).
+GENERIC_MAILBOXES = (
+    "info", "contact", "office", "hello", "admin", "sales", "support", "enquiries", "inquiries", "booking",
+    "bookings", "reservations", "frontdesk", "front.desk", "team", "mail", "help", "service", "appointments",
+)
 # Returns True once the person has stopped the run.
 StopCheck = Callable[[], bool]
 
@@ -63,6 +74,40 @@ def valid_phone(phone: Optional[str], country: Optional[str]) -> Optional[str]:
     return phone if len(digits) == 10 and digits[0] in "23456789" and digits[3] in "23456789" else None
 
 
+# Words too common in business names to tie a website to one business.
+GENERIC_NAME_WORDS = {
+    "the", "and", "inc", "llc", "ltd", "corp", "company", "group", "services", "service", "solutions", "center",
+    "centre", "studio", "shop", "store", "restaurant", "cafe", "salon", "dental", "dentistry", "clinic", "medical",
+    "law", "office", "offices", "tax", "accounting", "cpa", "dds", "md", "pc", "pllc", "de", "del", "la",
+}
+# Words that show a "person" is really a business name ("JB Handyman").
+BUSINESS_WORDS = {
+    "inc", "llc", "ltd", "corp", "company", "group", "services", "service", "solutions", "studio", "shop", "store",
+    "restaurant", "cafe", "salon", "dental", "dentistry", "clinic", "medical", "law", "office", "tax", "accounting",
+    "handyman", "plumbing", "plumber", "rooter", "electric", "electrical", "repair", "construction", "cleaning",
+    "roofing", "hvac", "auto", "kitchen", "grill", "spa", "beauty", "barbershop", "nails", "pizza", "bakery",
+    "insurance", "realty", "properties", "pharmacy", "landscaping", "painting",
+}
+
+
+def is_business_site(result: dict[str, Any], name: str) -> bool:
+    """A search result found for a business is its own website only if the
+    domain carries a distinctive word of its name ("jccpas.com" for "JC CPAs
+    and Advisors") or the page title starts with the name. Otherwise the first
+    hit is often a different company that merely shares a word."""
+    words = [w for w in re.findall(r"[a-z0-9]{3,}", name.lower()) if w not in GENERIC_NAME_WORDS]
+    host = _host(result.get("link")).replace("-", "")
+    if any(word in host for word in words):
+        return True
+    # Initials, e.g. "kmandl.com" for "Kennemer-Masters & Lunsford".
+    initials = "".join(w[0] for w in re.findall(r"[a-z]+", name.lower()) if w not in GENERIC_NAME_WORDS)
+    if len(initials) >= 2 and host.startswith(initials):
+        return True
+    title = re.sub(r"[^a-z0-9 ]", "", (result.get("title") or "").lower())
+    short = re.sub(r"[^a-z0-9 ]", "", name.lower()).strip()
+    return bool(short) and title.startswith(short)
+
+
 def _has_email(page: dict[str, Any]) -> bool:
     return bool(page.get("emails"))
 
@@ -87,9 +132,17 @@ def _scrape(url: str) -> dict[str, Any]:
 
 def _search(query: str, num_results: int) -> list[dict[str, Any]]:
     try:
-        return json.loads(web_search(query, num_results)).get("results", [])
+        results, _ = web_search_results(query, num_results)
     except Exception:
         return []
+    return [{**r, "snippet": r["snippet"][:200]} for r in results]
+
+
+def _people_page(website: str) -> Optional[dict[str, Any]]:
+    try:
+        return people_page(website)
+    except Exception:  # a bad page must not sink the batch
+        return None
 
 
 def gather_evidence(
@@ -108,7 +161,7 @@ def gather_evidence(
     if not website:
         results = _search(f'"{name}" {location}', 5)
         searches.extend(results)
-        website = next((r["link"] for r in results if _is_own_site(r.get("link"))), None)
+        website = next((r["link"] for r in results if _is_own_site(r.get("link")) and is_business_site(r, name)), None)
 
     pages: list[dict[str, Any]] = []
     if source.url and not _is_own_site(source.url) and _host(source.url) != "google.com":
@@ -135,13 +188,23 @@ def gather_evidence(
                 pages.append({"url": f"web search for @{domain}", "emails": found})
 
     if find_decision_makers:
+        # Individuals behind the business: its own team/about page, then the
+        # web and LinkedIn (result titles read "Jane Doe - Owner - Acme").
+        if website:
+            people = _people_page(website)
+            if people:
+                pages.append(people)
         roles = " OR ".join(f'"{role}"' for role in (campaign.decision_maker_roles or ["Owner", "Founder"])[:3])
         searches.extend(_search(f'"{name}" {location} ({roles})', 5))
+        searches.extend(
+            r for r in _search(f'site:linkedin.com/in "{name}" {location}', 5) if is_linkedin_url(r.get("link", ""))
+        )
 
     return {
         "source": source.model_dump(
             include={
-                "source_name", "url", "category", "business_address", "city", "public_phone", "google_place_id",
+                "source_name", "url", "category", "business_address", "city", "public_phone", "public_email",
+                "google_place_id",
                 "google_maps_url", "rating", "review_count", "business_status", "business_types", "source_type",
                 "evidence_urls",
             },
@@ -158,7 +221,8 @@ def gather_evidence(
 
 def clean_lead_contacts(lead: Lead, country: Optional[str]) -> None:
     """Drop contact values the model put in the wrong field: a digit run that
-    isn't a phone, an invalid email, or an Instagram/Facebook link as LinkedIn."""
+    isn't a phone, an invalid email, an Instagram/Facebook link as LinkedIn,
+    or a placeholder such as "Unknown" as the decision maker."""
     lead.phone = valid_phone(lead.phone, country)
     lead.business_email = clean_email(lead.business_email) if lead.business_email else None
     lead.personal_email = clean_email(lead.personal_email) if lead.personal_email else None
@@ -166,6 +230,99 @@ def clean_lead_contacts(lead: Lead, country: Optional[str]) -> None:
         url = getattr(lead, field)
         if url and not is_linkedin_url(url):
             setattr(lead, field, None)
+    if (lead.decision_maker_name or "").strip().lower() in PLACEHOLDER_NAMES:
+        lead.decision_maker_name = None
+        lead.decision_maker_role = None
+
+
+def _domain_of(email: str) -> str:
+    return email.rsplit("@", 1)[-1]
+
+
+def rules_lead(item: dict[str, Any], campaign: CampaignTarget) -> Optional[Lead]:
+    """A lead built from one business's evidence without a model: the
+    directory's phone/email plus what the business's own pages show. It
+    can't judge the specialty or name decision makers, which the AI mode does."""
+    source = item["source"]
+    name = (source.get("source_name") or "").strip()
+    if not name or any(k.lower() in name.lower() for k in campaign.exclusion_keywords if k.strip()):
+        return None
+    website = item.get("website")
+    own_host = _host(website)
+    own_pages = [
+        page for page in item["pages"]
+        if (own_host and _host(page.get("url")) == own_host) or str(page.get("url", "")).startswith("web search for @")
+    ]
+    emails = [e for page in own_pages for e in page.get("emails", [])]
+    if source.get("public_email"):
+        emails.append(source["public_email"])
+    emails = list(dict.fromkeys(e for e in map(clean_email, emails) if e))
+    at_domain = [e for e in emails if own_host and (_domain_of(e) == own_host or _domain_of(e).endswith(f".{own_host}"))]
+    preferred = at_domain or emails
+    business_email = next((e for e in preferred if e.split("@")[0] in GENERIC_MAILBOXES), preferred[0] if preferred else None)
+    phones = [source.get("public_phone"), *(p for page in own_pages for p in page.get("phones", []))]
+    phone = next((p for p in phones if valid_phone(p, campaign.country)), None)
+    linkedin = [u for page in own_pages for u in page.get("linkedin_urls", []) if is_linkedin_url(u)]
+    page_urls = [page["url"] for page in item["pages"] if str(page.get("url", "")).startswith("http")]
+    return Lead(
+        name=name,
+        business_name=name,
+        category=source.get("category"),
+        website=website,
+        address=source.get("business_address"),
+        city=source.get("city"),
+        phone=phone,
+        business_email=business_email,
+        company_linkedin_url=next((u for u in linkedin if "/company/" in u), None),
+        source_url=website or source.get("url"),
+        source_urls=list(dict.fromkeys([*source.get("evidence_urls", []), *page_urls])),
+        google_place_id=source.get("google_place_id"),
+        google_maps_url=source.get("google_maps_url"),
+        rating=source.get("rating"),
+        review_count=source.get("review_count"),
+        business_status=source.get("business_status"),
+    )
+
+
+def _digits(phone: Optional[str]) -> str:
+    return re.sub(r"\D", "", phone or "")[-10:]
+
+
+# Honorifics and credentials around a person's name ("Dr. Jane Doe, DDS").
+NAME_NOISE = re.compile(r"\b(?:dr|mr|mrs|ms|prof|dds|dmd|md|do|phd|cpa|esq|jr|sr|rn|np|pa)\b\.?", re.IGNORECASE)
+
+
+def ground_leads(leads: List[Lead], evidence: list[dict[str, Any]]) -> None:
+    """Remove what the model wrote that the collected evidence doesn't show:
+    an email or phone no scraped page (or the directory) listed, or a decision
+    maker without a full name found in the evidence. Search snippets about a
+    namesake elsewhere and names read into a brand ("Teddy Bear Dental" ->
+    "Dr. Teddy") are the usual sources of such errors."""
+    emails: set[str] = set()
+    phones: set[str] = set()
+    for item in evidence:
+        source = item.get("source", {})
+        emails.update(e.lower() for e in [source.get("public_email")] if e)
+        phones.add(_digits(source.get("public_phone")))
+        for page in item.get("pages", []):
+            emails.update(e.lower() for e in page.get("emails", []))
+            phones.update(_digits(p) for p in page.get("phones", []))
+    phones.discard("")
+    text = json.dumps(evidence).lower()
+    for lead in leads:
+        if lead.business_email and lead.business_email.lower() not in emails:
+            lead.business_email = None
+        if lead.personal_email and lead.personal_email.lower() not in emails:
+            lead.personal_email = None
+        if lead.phone and _digits(lead.phone) not in phones:
+            lead.phone = None
+        if lead.decision_maker_name:
+            words = re.findall(r"[a-z][a-z'-]+", NAME_NOISE.sub(" ", lead.decision_maker_name.lower()))
+            names_a_business = any(word in BUSINESS_WORDS for word in words)
+            if len(words) < 2 or names_a_business or not all(word in text for word in (words[0], words[-1])):
+                lead.decision_maker_name = None
+                lead.decision_maker_role = None
+                lead.linkedin_url = None
 
 
 def finalize_leads(raw_leads: List[Lead], lead_count: int, campaign: CampaignTarget) -> List[Lead]:
@@ -215,6 +372,23 @@ def enrich_sources(
     if stopped() or not evidence:
         return []
 
+    if get_settings().LEAD_EXTRACTION_MODE == "rules":
+        raw_leads = [lead for lead in (rules_lead(item, campaign) for item in evidence) if lead]
+    else:
+        try:
+            raw_leads = _extract_with_ai(evidence, lead_count, campaign)
+            ground_leads(raw_leads, evidence)
+        except Exception:
+            # Rate limit, outage or malformed output: the scraped contacts
+            # are still good, so build the leads without the model.
+            logger.exception("[Enrichment] AI extraction failed; building leads with rules")
+            raw_leads = [lead for lead in (rules_lead(item, campaign) for item in evidence) if lead]
+    leads = finalize_leads(raw_leads, lead_count, campaign)
+    logger.info("[Enrichment] %d leads from %d sources", len(leads), len(sources))
+    return leads
+
+
+def _extract_with_ai(evidence: list[dict[str, Any]], lead_count: int, campaign: CampaignTarget) -> List[Lead]:
     agent = build_lead_extractor_agent(lead_count)
     agent_input = (
         f"Campaign target:\n{campaign.model_dump_json(exclude_none=True)}\n\n"
@@ -228,6 +402,4 @@ def enrich_sources(
     result = run_output.content
     if not isinstance(result, LeadList):
         raise RuntimeError(f"Lead extraction returned no structured result: {str(result)[:200]}")
-    leads = finalize_leads(result.leads, lead_count, campaign)
-    logger.info("[Enrichment] %d leads from %d sources", len(leads), len(sources))
-    return leads
+    return result.leads

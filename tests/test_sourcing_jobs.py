@@ -70,14 +70,14 @@ class SourcingJobTests(unittest.TestCase):
     def test_cancel_unknown_job_is_404(self):
         self.assertEqual(self.client.post("/v2/sourcing-jobs/nope/cancel").status_code, 404)
 
-    @mock.patch.object(main, "run_sourcing_campaign_v2", side_effect=RuntimeError("SerpAPI quota exceeded"))
+    @mock.patch.object(main, "run_sourcing_campaign_v2", side_effect=RuntimeError("Search quota exceeded"))
     def test_failed_job_reports_the_error(self, _run):
         job_id = self.client.post("/v2/sourcing-jobs", json={**CAMPAIGN, "persist_to_database": False}).json()["job_id"]
 
         body = self.wait_for(job_id)
 
         self.assertEqual(body["status"], "failed")
-        self.assertEqual(body["error"], "SerpAPI quota exceeded")
+        self.assertEqual(body["error"], "Search quota exceeded")
 
     def test_invalid_campaign_is_rejected_before_starting(self):
         response = self.client.post("/v2/sourcing-jobs", json={"campaign": {"state": "California"}})

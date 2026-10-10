@@ -25,11 +25,11 @@ class Settings(BaseSettings):
     # --- LLM router ----------------------------------------------------------
     # "low" = open-weight model served over a cloud API (Groq). "high" = paid
     # frontier model (OpenAI). Local Ollama is always the last-resort offline
-    # fallback for either tier, regardless of these settings.
-    BUSINESS_RESEARCH_TIER: ModelTier = "high"
-    LEAD_SOURCE_TIER: ModelTier = "high"
+    # fallback for either tier, regardless of these settings. (The LEAD_PULLER_
+    # names are kept for deployed env compatibility; they now drive the V2
+    # lead extractor.)
     LEAD_PULLER_TIER: ModelTier = "high"
-    # OpenAI model for the Lead Puller (contact enrichment), the step that
+    # OpenAI model for V2 lead extraction (contact enrichment), the step that
     # burns most tokens. gpt-4o-mini is far cheaper and has a much higher
     # tokens-per-minute cap, which parallel enrichment batches need. Empty =
     # use OPENAI_MODEL_ID like the other agents.
@@ -40,11 +40,38 @@ class Settings(BaseSettings):
     LLM_MAX_RETRIES: int = 2
     LLM_RETRY_DELAY_SECONDS: int = 10
 
-    # --- Search / places APIs ------------------------------------------------
-    SERP_API_KEY: Optional[str] = None
-    # SerpAPI answers uncached searches in 10-20 s, so a shorter timeout drops results.
-    SERPAPI_TIMEOUT_SECONDS: int = 30
-    GOOGLE_PLACES_API_KEY: Optional[str] = None
+    # --- Web search (tools/search_chain.py) ----------------------------------
+    # Tried in this order until one returns results. searxng and ddgs are
+    # free; tavily and brave are used only when their (free-tier) key is set.
+    SEARCH_PROVIDERS: list[str] = ["searxng", "ddgs", "tavily", "brave"]
+    # Self-hosted SearXNG with the JSON format enabled (deploy/searxng).
+    SEARXNG_URL: Optional[str] = None
+    # Engines DDGS may use: "auto" picks among Bing, DuckDuckGo, Yahoo, etc.
+    DDGS_BACKEND: str = "auto"
+    TAVILY_API_KEY: Optional[str] = None
+    BRAVE_SEARCH_API_KEY: Optional[str] = None
+    SEARCH_TIMEOUT_SECONDS: int = 15
+    # A provider that failed or rate-limited is skipped this long.
+    SEARCH_PROVIDER_COOLDOWN_SECONDS: int = 120
+    SEARCH_CACHE_TTL_SECONDS: int = 3600
+
+    # --- OpenStreetMap discovery (tools/openstreetmap.py) ----------------------
+    NOMINATIM_URL: str = "https://nominatim.openstreetmap.org"
+    # Public Overpass servers are often busy; each is tried in turn.
+    OVERPASS_URLS: list[str] = [
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+    ]
+    # Both public services require an identifying User-Agent.
+    OSM_USER_AGENT: str = "AGFinTax-LeadFinder/1.0 (+https://agfintax.com)"
+
+    # --- Lead extraction ---------------------------------------------------------
+    # "ai": one model call per batch turns evidence into leads (checks the
+    # specialty, finds decision makers, writes notes); falls back to "rules"
+    # if the model fails. "rules": no model at all (zero AI cost), leads are
+    # built from the scraped phone/email/website alone.
+    LEAD_EXTRACTION_MODE: Literal["ai", "rules"] = "ai"
 
     # --- Web scraping fallback chain ------------------------------------------
     # Hard cap on how many engines the fallback chain will try for a single
@@ -54,15 +81,9 @@ class Settings(BaseSettings):
     SCRAPER_REQUEST_TIMEOUT_SECONDS: int = 10
     PLAYWRIGHT_TIMEOUT_MS: int = 15000
 
-    # --- Orchestration ---------------------------------------------------------
-    # Max retries Agno's Workflow/Step machinery will attempt for a single
-    # step before giving up on that stage.
-    WORKFLOW_STEP_MAX_RETRIES: int = 3
-
     # --- V2 run speed ----------------------------------------------------------
-    # Discovery queries and Google Places detail lookups run this many at a time.
+    # Discovery queries run this many at a time.
     DISCOVERY_CONCURRENCY: int = 6
-    PLACES_DETAILS_CONCURRENCY: int = 8
     # Businesses whose websites are scraped at once within one enrichment batch.
     ENRICHMENT_FETCH_CONCURRENCY: int = 6
     # Finished sourcing jobs (and their results) are kept in memory this long.
@@ -79,12 +100,9 @@ class Settings(BaseSettings):
         "gpt-4.1-mini": {"input": 0.40, "cached_input": 0.10, "output": 1.60},
         "llama-3.3-70b-versatile": {"input": 0.59, "output": 0.79},
     }
-    SERPAPI_COST_PER_SEARCH: float = 0.015
-    GOOGLE_PLACES_TEXT_SEARCH_COST: float = 0.032
-    GOOGLE_PLACES_DETAILS_COST: float = 0.020
-
-    # --- Frontend --------------------------------------------------------------
-    BACKEND_URL: str = "http://localhost:8000"
+    # Free within their monthly allowance; set the paid rate if you exceed it.
+    TAVILY_COST_PER_SEARCH: float = 0.0
+    BRAVE_COST_PER_SEARCH: float = 0.0
 
     # --- Lead Hub hand-off -------------------------------------------------------
     # Base URL of the Lead Hub REST API (leadhubexport). Each run's leads are
@@ -93,19 +111,8 @@ class Settings(BaseSettings):
     LEAD_HUB_API_URL: Optional[str] = None
     LEAD_HUB_TIMEOUT_SECONDS: int = 60
 
-    # --- Central AWS PostgreSQL database --------------------------------------
-    # Used only by the scripts/ database utilities, not by the API.
-    # Example only: postgresql://user:password@host:5432/database?sslmode=require
-    # Keep the real value in .env or an AWS secret, never in source control.
-    AWS_POSTGRES_DSN: Optional[str] = None
-    AWS_OUTPUT_CONFIG_FILE: Optional[str] = None
-
     # --- Debugging ---------------------------------------------------------------
     DEBUG_MODE: bool = False
-    # Emit each discovered source and lead as one structured JSON log line.
-    # Useful for the backend-only AWS proof of concept; disable after the
-    # PostgreSQL handoff is enabled if contact data should not remain in logs.
-    LOG_SOURCING_DETAILS: bool = True
 
 
 @lru_cache
