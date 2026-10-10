@@ -182,8 +182,8 @@ def _company_id(
     cursor.execute(
         """
         SELECT company_id FROM web_scraping_company
-        WHERE (%s IS NOT NULL AND google_place_id = %s)
-           OR (%s IS NOT NULL AND lower(domain) = lower(%s))
+        WHERE (%s::text IS NOT NULL AND google_place_id = %s::text)
+           OR (%s::text IS NOT NULL AND lower(domain) = lower(%s::text))
         LIMIT 1
         """,
         (place_id, place_id, domain, domain),
