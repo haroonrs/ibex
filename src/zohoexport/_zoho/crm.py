@@ -1,4 +1,4 @@
-"""Private Zoho CRM v8 record upsert API."""
+"""Private Zoho CRM v8 record read, search, and upsert API."""
 
 from __future__ import annotations
 
@@ -10,8 +10,11 @@ from .auth import TokenManager
 from .config import ZohoSettings
 from .exceptions import ZohoAPIError, ZohoRateLimitError
 
-CRM_MODULES = Literal["Leads"]
+CRM_MODULES = Literal["Leads", "Contacts"]
 CRM_RECORD_BATCH_SIZE = 100
+CRM_MAX_PER_PAGE = 200
+# Zoho search returns at most this many records per criteria (page * per_page).
+CRM_SEARCH_MAX_RECORDS = 2000
 
 
 class CRMAPI:
@@ -36,13 +39,73 @@ class CRMAPI:
         if not records:
             return []
 
-        url = f"{self._settings.crm_api_base_url}/crm/v8/{module}/upsert"
-        body = {"data": records, "duplicate_check_fields": duplicate_check_fields}
+        payload = self.upsert(module, {"data": records, "duplicate_check_fields": duplicate_check_fields})
+        results = payload.get("data")
+        if not isinstance(results, list) or len(results) != len(records):
+            raise ZohoAPIError(
+                "Zoho CRM response did not contain one result per submitted record",
+                uri=f"/crm/v8/{module}/upsert",
+                payload=payload,
+            )
+        return [self._record_result(result) for result in results]
+
+    def get_records(
+        self,
+        module: CRM_MODULES,
+        *,
+        fields: str,
+        page: int | None = None,
+        per_page: int | None = None,
+        page_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Return the Zoho CRM list-records response for the requested fields.
+
+        Scope: ``ZohoCRM.modules.<module>.READ``.
+        """
+        if per_page is not None and not 1 <= per_page <= CRM_MAX_PER_PAGE:
+            raise ValueError(f"per_page must be between 1 and {CRM_MAX_PER_PAGE}")
+        params = _query(fields=fields, page=page, per_page=per_page, page_token=page_token)
+        return self._request("GET", module, params=params)
+
+    def search_records(
+        self,
+        module: CRM_MODULES,
+        *,
+        criteria: str,
+        fields: str,
+        page: int | None = None,
+        per_page: int | None = None,
+    ) -> dict[str, Any]:
+        """Return the Zoho CRM search response for ``criteria`` (Zoho caps a search at 2000 records).
+
+        Scope: ``ZohoCRM.modules.<module>.READ``.
+        """
+        if per_page is not None and not 1 <= per_page <= CRM_MAX_PER_PAGE:
+            raise ValueError(f"per_page must be between 1 and {CRM_MAX_PER_PAGE}")
+        params = _query(criteria=criteria, fields=fields, page=page, per_page=per_page)
+        return self._request("GET", f"{module}/search", params=params)
+
+    def upsert(self, module: CRM_MODULES, payload: dict[str, Any]) -> dict[str, Any]:
+        """Forward an upsert payload and preserve Zoho's response envelope."""
+        records = payload.get("data")
+        if isinstance(records, list) and len(records) > CRM_RECORD_BATCH_SIZE:
+            raise ValueError(f"Zoho CRM accepts at most {CRM_RECORD_BATCH_SIZE} records per request")
+        return self._request("POST", f"{module}/upsert", body=payload)
+
+    def _request(
+        self,
+        method: Literal["GET", "POST"],
+        path: str,
+        *,
+        params: dict[str, str] | None = None,
+        body: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        url = f"{self._settings.crm_api_base_url}/crm/v8/{path}"
         refreshed = False
         while True:
             headers = {"Authorization": f"Zoho-oauthtoken {self._tokens.get_access_token()}"}
             try:
-                response = self._client.post(url, json=body, headers=headers)
+                response = self._client.request(method, url, params=params, json=body, headers=headers)
             except httpx.HTTPError as exc:
                 raise ZohoAPIError(f"Zoho CRM request failed: {exc}", uri=url) from exc
 
@@ -52,6 +115,9 @@ class CRMAPI:
                 continue
             if response.status_code == 429:
                 raise ZohoRateLimitError("Zoho CRM API rate limit hit", http_status=429, uri=url)
+            if response.status_code == 204:
+                # Zoho answers an empty list or search result with 204 No Content.
+                return {"data": [], "info": {"count": 0, "more_records": False}}
 
             try:
                 payload = response.json()
@@ -62,23 +128,17 @@ class CRMAPI:
                     uri=url,
                 ) from exc
             if response.status_code >= 400:
+                details = payload if isinstance(payload, dict) else {}
                 raise ZohoAPIError(
-                    str(payload.get("message") or payload.get("code") or "Zoho CRM API error"),
-                    code=payload.get("code"),
+                    str(details.get("message") or details.get("code") or "Zoho CRM API error"),
+                    code=details.get("code"),
                     http_status=response.status_code,
                     uri=url,
                     payload=payload,
                 )
-
-            results = payload.get("data") if isinstance(payload, dict) else None
-            if not isinstance(results, list) or len(results) != len(records):
-                raise ZohoAPIError(
-                    "Zoho CRM response did not contain one result per submitted record",
-                    http_status=response.status_code,
-                    uri=url,
-                    payload=payload,
-                )
-            return [self._record_result(result) for result in results]
+            if not isinstance(payload, dict):
+                raise ZohoAPIError("Unexpected non-object JSON from Zoho CRM", http_status=response.status_code, uri=url)
+            return payload
 
     @staticmethod
     def _record_result(result: Any) -> dict[str, Any]:
@@ -100,3 +160,6 @@ class CRMAPI:
         if status != "success":
             outcome["error"] = result.get("message") or result.get("code") or "Zoho CRM rejected the record"
         return outcome
+
+def _query(**params: Any) -> dict[str, str]:
+    return {key: str(value) for key, value in params.items() if value is not None}
