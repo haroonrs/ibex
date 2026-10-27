@@ -20,6 +20,13 @@ def _int(name, default):
         return default
 
 
+def _float(name, default):
+    try:
+        return float(os.getenv(name, "") or default)
+    except (TypeError, ValueError):
+        return default
+
+
 def _bool(name, default=False):
     raw = os.getenv(name)
     if raw is None:
@@ -106,7 +113,39 @@ class Settings:
         # tools/facebook_ads_tool.py / tools/linkedin_ads_tool.py. ----
         self.facebook_ad_account_id = os.getenv("FACEBOOK_AD_ACCOUNT_ID", "")
         self.facebook_marketing_access_token = os.getenv("FACEBOOK_MARKETING_ACCESS_TOKEN", "") or self.facebook_page_token
+        # Must match the ad account's own currency — budgets are sent in its
+        # minor unit (cents/paise), see tools/facebook_ads_tool._minor_units().
         self.facebook_ad_currency = os.getenv("FACEBOOK_AD_CURRENCY", "USD")
+        self.facebook_ads_api_version = os.getenv("FACEBOOK_ADS_API_VERSION", "v23.0")
+        # Identity the ad runs as. Page falls back to the organic-posting page.
+        self.facebook_ad_page_id = os.getenv("FACEBOOK_AD_PAGE_ID", "") or self.facebook_page_id
+        self.facebook_ad_instagram_user_id = os.getenv("FACEBOOK_AD_INSTAGRAM_USER_ID", "")
+        self.facebook_ad_whatsapp_number = os.getenv("FACEBOOK_AD_WHATSAPP_NUMBER", "")
+        # Campaign level. Blank values keep the original website-traffic
+        # behavior (OUTCOME_TRAFFIC / LINK_CLICKS / LEARN_MORE, ad-set budget).
+        self.facebook_ad_objective = os.getenv("FACEBOOK_AD_OBJECTIVE", "") or "OUTCOME_TRAFFIC"
+        self.facebook_ad_buying_type = os.getenv("FACEBOOK_AD_BUYING_TYPE", "") or "AUCTION"
+        self.facebook_ad_budget_level = (os.getenv("FACEBOOK_AD_BUDGET_LEVEL", "") or "adset").strip().lower()
+        self.facebook_ad_bid_strategy = os.getenv("FACEBOOK_AD_BID_STRATEGY", "") or "LOWEST_COST_WITHOUT_CAP"
+        self.facebook_ad_bid_amount = _float("FACEBOOK_AD_BID_AMOUNT", 0.0)
+        self.facebook_ad_special_ad_categories = _split("FACEBOOK_AD_SPECIAL_AD_CATEGORIES")
+        self.facebook_ad_special_ad_category_countries = _split("FACEBOOK_AD_SPECIAL_AD_CATEGORY_COUNTRIES")
+        # Ad set level.
+        self.facebook_ad_destination_type = os.getenv("FACEBOOK_AD_DESTINATION_TYPE", "")
+        self.facebook_ad_optimization_goal = os.getenv("FACEBOOK_AD_OPTIMIZATION_GOAL", "") or "LINK_CLICKS"
+        self.facebook_ad_billing_event = os.getenv("FACEBOOK_AD_BILLING_EVENT", "") or "IMPRESSIONS"
+        # Audience.
+        self.facebook_ad_countries = _split("FACEBOOK_AD_COUNTRIES") or ["US"]
+        self.facebook_ad_age_min = _int("FACEBOOK_AD_AGE_MIN", 18)
+        self.facebook_ad_age_max = _int("FACEBOOK_AD_AGE_MAX", 65)
+        self.facebook_ad_genders = [int(g) for g in _split("FACEBOOK_AD_GENDERS") if g.isdigit()]
+        self.facebook_ad_interest_ids = _split("FACEBOOK_AD_INTEREST_IDS")
+        self.facebook_ad_locales = [int(l) for l in _split("FACEBOOK_AD_LOCALES") if l.isdigit()]
+        self.facebook_ad_advantage_audience = _bool("FACEBOOK_AD_ADVANTAGE_AUDIENCE", False)
+        self.facebook_ad_saved_audience_id = os.getenv("FACEBOOK_AD_SAVED_AUDIENCE_ID", "")
+        self.facebook_ad_publisher_platforms = _split("FACEBOOK_AD_PUBLISHER_PLATFORMS")
+        # Ad creative.
+        self.facebook_ad_cta_type = os.getenv("FACEBOOK_AD_CTA_TYPE", "") or "LEARN_MORE"
 
         self.linkedin_ad_account_id = os.getenv("LINKEDIN_AD_ACCOUNT_ID", "")
         self.linkedin_marketing_access_token = os.getenv("LINKEDIN_MARKETING_ACCESS_TOKEN", "") or self.linkedin_access_token

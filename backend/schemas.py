@@ -51,8 +51,14 @@ class CreateFacebookAdRequest(BaseModel):
     image_url: str = ""
     message: str = ""
     link: str = ""
+    headline: str = ""
+    description: str = ""
+    # In the ad account's currency (FACEBOOK_AD_CURRENCY). daily_budget_usd
+    # is the old field name, still accepted.
+    daily_budget: float = 0.0
     daily_budget_usd: float = 0.0
-    countries: list[str] = ["US"]
+    # Empty -> FACEBOOK_AD_COUNTRIES from .env.
+    countries: list[str] = []
     start_time: Optional[str] = None
     end_time: Optional[str] = None
 
@@ -64,6 +70,30 @@ class ActivateFacebookAdRequest(BaseModel):
     # Checked against settings.campaign_execution_password server-side —
     # this is the one call that spends real money.
     password: str = ""
+
+
+class FacebookAdIdsRequest(BaseModel):
+    campaign_id: str
+    adset_id: str = ""
+    ad_id: str = ""
+
+
+class UpdateFacebookAdBudgetRequest(BaseModel):
+    campaign_id: str
+    adset_id: str = ""
+    daily_budget: float
+    # Raising a live campaign's budget spends more money — same gate as
+    # activation.
+    password: str = ""
+
+
+class FacebookAdInsightsRequest(BaseModel):
+    object_id: str
+    date_preset: str = "maximum"
+
+
+class FacebookAudienceEstimateRequest(BaseModel):
+    countries: list[str] = []
 
 
 class CreateLinkedInAdRequest(BaseModel):

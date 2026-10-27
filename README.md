@@ -150,6 +150,16 @@ Beyond organic posting, the Ad generator module (Image & publish tab, "Paid prom
 
 Leave the ad-account settings blank to hide/skip the feature entirely — it fails with a clear "not configured" error rather than doing anything unexpected.
 
+**Meta campaign shape is entirely `.env`-driven** (`FACEBOOK_AD_*` in `core/config.py`, every option documented in `.env.example`), so moving from a test ad account to production is a config change, not a code change:
+
+- *Identity*: ad account + currency, Page, Instagram account (`FACEBOOK_AD_INSTAGRAM_USER_ID`), WhatsApp number.
+- *Campaign*: objective, buying type, budget on the campaign (Advantage+ campaign budget) or ad set, bid strategy + cost cap, Special Ad Categories (financial/tax services generally need `FINANCIAL_PRODUCTS_SERVICES`).
+- *Ad set*: destination (website, or Messenger/Instagram/WhatsApp messaging combinations), optimization goal, billing event.
+- *Audience*: default countries, age, gender, interests, languages, Advantage+ audience, a saved audience, manual placements.
+- *Creative*: CTA type (website CTAs, or `WHATSAPP_MESSAGE`/`INSTAGRAM_MESSAGE`/`MESSAGE_PAGE`), plus a per-campaign headline from the UI.
+
+Blank values keep the original website-traffic setup. Budgets are entered in the account currency and converted to its minor unit. Management endpoints: `GET /facebook-ad-config`, `/facebook-ad-audience-estimate`, `/facebook-ad-campaign-status`, `/facebook-ad-insights`, `/pause-facebook-ad-campaign` (no password — it only stops spend) and `/update-facebook-ad-budget` (password-gated like activation).
+
 > Not live-tested against a funded ad account (none was available to test against) — built and verified against Meta's and LinkedIn's current API docs, and the request/response wiring was confirmed against Meta's real Graph API (using the existing organic page token, which authenticated successfully but predictably lacks `ads_management` for a real campaign). Watch the first real draft-campaign creation closely on both platforms.
 
 ## Secrets

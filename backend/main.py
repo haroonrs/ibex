@@ -19,8 +19,9 @@ from fastapi.staticfiles import StaticFiles
 
 from agents import facebook_agent, image_agent, instagram_agent, linkedin_agent, orchestrator
 from backend.schemas import (ActivateFacebookAdRequest, ActivateLinkedInAdRequest, CreateFacebookAdRequest,
-                              CreateLinkedInAdRequest, GenerateImageRequest, GenerateRequest, PostRequest,
-                              RetryEventRequest, SwitchProviderRequest)
+                              CreateLinkedInAdRequest, FacebookAdIdsRequest, FacebookAdInsightsRequest,
+                              FacebookAudienceEstimateRequest, GenerateImageRequest, GenerateRequest, PostRequest,
+                              RetryEventRequest, SwitchProviderRequest, UpdateFacebookAdBudgetRequest)
 from core.config import settings
 from core.image_models import get_providers, load_config
 from core.model_router import AllProvidersExhaustedError, call_counter
@@ -275,14 +276,58 @@ def create_facebook_ad_campaign(req: CreateFacebookAdRequest):
         if not os.path.exists(local_path):
             return JSONResponse({"success": False, "error": f"Image file not found: {local_path}"}, status_code=400)
         result = facebook_agent.create_ad_campaign(
-            req.name, local_path, req.message, req.link, req.daily_budget_usd, req.countries,
-            req.start_time, req.end_time,
+            req.name, local_path, req.message, req.link, req.daily_budget or req.daily_budget_usd,
+            req.countries or None, req.start_time, req.end_time, req.headline, req.description,
         )
         return {"success": True, **result}
     except FacebookAdsError as e:
         return JSONResponse({"success": False, "error": str(e)}, status_code=400)
     except Exception as e:
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+
+def _facebook_ads_call(fn, *args):
+    """Shared error handling for the read/pause/budget Meta ads endpoints."""
+    try:
+        return {"success": True, "data": fn(*args)}
+    except FacebookAdsError as e:
+        return JSONResponse({"success": False, "error": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+
+@app.get("/facebook-ad-config")
+def facebook_ad_config():
+    return {"success": True, "data": facebook_agent.ad_config()}
+
+
+@app.post("/facebook-ad-audience-estimate")
+def facebook_ad_audience_estimate(req: FacebookAudienceEstimateRequest):
+    return _facebook_ads_call(facebook_agent.ad_audience_estimate, req.countries or None)
+
+
+@app.post("/facebook-ad-campaign-status")
+def facebook_ad_campaign_status(req: FacebookAdIdsRequest):
+    return _facebook_ads_call(facebook_agent.ad_campaign_status, req.campaign_id, req.adset_id, req.ad_id)
+
+
+@app.post("/facebook-ad-insights")
+def facebook_ad_insights(req: FacebookAdInsightsRequest):
+    return _facebook_ads_call(facebook_agent.ad_insights, req.object_id, req.date_preset)
+
+
+@app.post("/pause-facebook-ad-campaign")
+def pause_facebook_ad_campaign(req: FacebookAdIdsRequest):
+    # No password: pausing only ever stops spend.
+    return _facebook_ads_call(facebook_agent.pause_ad_campaign, req.campaign_id)
+
+
+@app.post("/update-facebook-ad-budget")
+def update_facebook_ad_budget(req: UpdateFacebookAdBudgetRequest):
+    password_error = _check_execution_password(req.password)
+    if password_error:
+        return JSONResponse({"success": False, "error": password_error}, status_code=403)
+    return _facebook_ads_call(facebook_agent.update_ad_budget, req.campaign_id, req.adset_id, req.daily_budget)
 
 
 @app.post("/activate-facebook-ad-campaign")
