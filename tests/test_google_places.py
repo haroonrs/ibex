@@ -167,6 +167,61 @@ class GooglePlacesTests(unittest.TestCase):
         self.assertEqual(post.call_count, 2)
         self.assertIn("(2 per run)", results[2][2])
 
+    @mock.patch.object(google_places.time, "sleep")
+    @mock.patch.object(google_places.requests, "post")
+    def test_a_temporary_google_error_is_retried_and_counted_once(self, post, sleep):
+        post.side_effect = [response(503, {"error": {"message": "The service is currently unavailable."}}),
+                            response(503, {"error": {"message": "The service is currently unavailable."}}),
+                            response(body={"places": [PLACE]})]
+        usage = RunUsage()
+
+        with track_usage(usage):
+            businesses, token, error = google_places.search_google_places("dentist")
+
+        self.assertIsNone(error)
+        self.assertEqual(len(businesses), 1)
+        self.assertEqual(post.call_count, 3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [1.0, 2.0])
+        self.assertEqual(usage.calls["google_places_requests"], 1)  # one successful request, billed once
+
+    @mock.patch.object(google_places.time, "sleep")
+    @mock.patch.object(google_places.requests, "post")
+    def test_giving_up_after_the_retries_reports_the_error_and_is_not_counted(self, post, sleep):
+        post.return_value = response(503, {"error": {"message": "The service is currently unavailable."}})
+        usage = RunUsage()
+
+        with track_usage(usage):
+            businesses, token, error = google_places.search_google_places("dentist")
+
+        self.assertEqual((businesses, token), ([], None))
+        self.assertIn("HTTP 503", error)
+        self.assertEqual(post.call_count, 3)  # the first try and two retries
+        self.assertEqual(usage.calls["google_places_requests"], 0)  # failed requests are not billed
+
+    @mock.patch.object(google_places.time, "sleep")
+    @mock.patch.object(google_places.requests, "post")
+    def test_a_rejected_request_is_not_retried_or_counted(self, post, sleep):
+        post.return_value = response(403, {"error": {"message": "billing is not enabled"}})
+        usage = RunUsage()
+
+        with track_usage(usage):
+            _, _, error = google_places.search_google_places("dentist")
+
+        self.assertIn("HTTP 403", error)
+        self.assertEqual(post.call_count, 1)
+        sleep.assert_not_called()
+        self.assertEqual(usage.calls["google_places_requests"], 0)
+
+    @mock.patch.object(google_places.requests, "post", side_effect=requests.ReadTimeout("slow"))
+    def test_a_request_with_no_answer_stays_counted_because_it_may_have_been_billed(self, _post):
+        usage = RunUsage()
+
+        with track_usage(usage):
+            _, _, error = google_places.search_google_places("dentist")
+
+        self.assertIn("ReadTimeout", error)
+        self.assertEqual(usage.calls["google_places_requests"], 1)
+
     def test_reserve_is_atomic_under_parallel_workers(self):
         from concurrent.futures import ThreadPoolExecutor
 

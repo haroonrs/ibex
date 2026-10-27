@@ -211,7 +211,7 @@ def gather_evidence(
                 "source_name", "url", "category", "business_address", "city", "public_phone", "public_email",
                 "google_place_id",
                 "google_maps_url", "rating", "review_count", "business_status", "business_types", "source_type",
-                "evidence_urls",
+                "evidence_urls", "found_by",
             },
             exclude_none=True,
         ),
@@ -242,6 +242,11 @@ def clean_lead_contacts(lead: Lead, country: Optional[str]) -> None:
 
 def _domain_of(email: str) -> str:
     return email.rsplit("@", 1)[-1]
+
+
+def _found_by(source: dict[str, Any]) -> list[str]:
+    """The sources that listed a business, from its evidence record."""
+    return list(source.get("found_by") or ([source["source_type"]] if source.get("source_type") else []))
 
 
 def rules_lead(item: dict[str, Any], campaign: CampaignTarget) -> Optional[Lead]:
@@ -286,6 +291,7 @@ def rules_lead(item: dict[str, Any], campaign: CampaignTarget) -> Optional[Lead]
         rating=source.get("rating"),
         review_count=source.get("review_count"),
         business_status=source.get("business_status"),
+        found_by=_found_by(source),
     )
 
 
@@ -328,6 +334,35 @@ def ground_leads(leads: List[Lead], evidence: list[dict[str, Any]]) -> None:
                 lead.decision_maker_name = None
                 lead.decision_maker_role = None
                 lead.linkedin_url = None
+
+
+def _name_key(value: Optional[str]) -> str:
+    return re.sub(r"[^a-z0-9]", "", (value or "").lower())
+
+
+def attach_found_by(leads: List[Lead], evidence: list[dict[str, Any]]) -> None:
+    """Set each lead's ``found_by`` from the source it came from, found by Google
+    place ID, then website, then business name. Always overwritten, because a
+    model's own answer for this field can't be trusted."""
+    by_place: dict[str, list[str]] = {}
+    by_host: dict[str, list[str]] = {}
+    by_name: dict[str, list[str]] = {}
+    for item in evidence:
+        source = item.get("source", {})
+        found_by = _found_by(source)
+        if source.get("google_place_id"):
+            by_place[source["google_place_id"]] = found_by
+        for url in (item.get("website"), source.get("url")):
+            if _is_own_site(url):
+                by_host.setdefault(_host(url), found_by)
+        by_name.setdefault(_name_key(source.get("source_name")), found_by)
+    for lead in leads:
+        found = (
+            by_place.get(lead.google_place_id or "")
+            or by_host.get(_host(lead.website) if _is_own_site(lead.website) else "")
+            or by_name.get(_name_key(lead.business_name or lead.name))
+        )
+        lead.found_by = list(found or [])
 
 
 def finalize_leads(raw_leads: List[Lead], lead_count: int, campaign: CampaignTarget) -> List[Lead]:
@@ -388,6 +423,7 @@ def enrich_sources(
             # are still good, so build the leads without the model.
             logger.exception("[Enrichment] AI extraction failed; building leads with rules")
             raw_leads = [lead for lead in (rules_lead(item, campaign) for item in evidence) if lead]
+    attach_found_by(raw_leads, evidence)
     leads = finalize_leads(raw_leads, lead_count, campaign)
     logger.info("[Enrichment] %d leads from %d sources", len(leads), len(sources))
     return leads

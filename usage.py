@@ -66,6 +66,11 @@ class RunUsage:
             self.calls[kind] = self.calls.get(kind, 0) + 1
             return True
 
+    def release(self, kind: str) -> None:
+        """Give back one reserved ``kind`` call (the request failed and is not billed)."""
+        with self._lock:
+            self.calls[kind] = max(0, self.calls.get(kind, 0) - 1)
+
     def snapshot(self) -> dict[str, Any]:
         """JSON-ready totals with estimated costs in USD."""
         settings = get_settings()
@@ -116,6 +121,13 @@ def count_call(kind: str, n: int = 1) -> None:
     usage = _current.get()
     if usage is not None:
         usage.count(kind, n)
+
+
+def release_call(kind: str) -> None:
+    """Undo ``reserve_call`` for a request that failed."""
+    usage = _current.get()
+    if usage is not None:
+        usage.release(kind)
 
 
 def effective_limit(kind: str, server_limit: int) -> int:

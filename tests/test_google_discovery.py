@@ -283,6 +283,28 @@ class StoredEndToEndTests(unittest.TestCase):
         self.assertEqual(record["company"]["website"], "https://alphadental.example/")
         self.assertEqual(record["sourcing"]["google_maps_url"], "https://maps.google.com/?cid=1")
         self.assertEqual(record["sourcing"]["business_status"], "OPERATIONAL")
+        self.assertEqual(lead.found_by, ["google_places"])
+        self.assertEqual(record["sourcing"]["found_by"], ["google_places"])
+
+    def test_found_by_is_set_from_the_source_even_when_the_model_returns_leads(self):
+        merged = LeadSource(source_name="Alpha Dental", url="https://alphadental.example/", why_relevant="t",
+                            source_type="yellow_pages", found_by=["yellow_pages", "google_places"], google_place_id="ChIJ-1")
+        other = LeadSource(source_name="Beta Dental", url="https://beta.example/", why_relevant="t",
+                           source_type="yellow_pages", found_by=["yellow_pages"])
+        evidence = [{"source": merged.model_dump(exclude_none=True), "website": merged.url, "pages": []},
+                    {"source": other.model_dump(exclude_none=True), "website": other.url, "pages": []}]
+        # What a model might return: wrong or missing found_by, and only some identifying fields.
+        leads = [
+            enrichment.Lead(name="Alpha Dental", google_place_id="ChIJ-1", found_by=["made_up"]),
+            enrichment.Lead(name="Beta Dental Group", website="https://www.beta.example/contact"),
+            enrichment.Lead(name="Beta Dental", found_by=["made_up"]),
+            enrichment.Lead(name="Unknown Place"),
+        ]
+
+        enrichment.attach_found_by(leads, evidence)
+
+        self.assertEqual([lead.found_by for lead in leads],
+                         [["yellow_pages", "google_places"], ["yellow_pages"], ["yellow_pages"], []])
 
 
 class MapsPageTests(unittest.TestCase):

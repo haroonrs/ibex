@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from typing import Any, Optional
 
 import requests
 
 from config.settings import get_settings
-from usage import effective_limit, reserve_call
+from usage import effective_limit, release_call, reserve_call
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,10 @@ FIELD_MASK = ",".join([
     "places.types",
     "nextPageToken",
 ])
+
+# Temporary Google errors worth another try, and the wait before each retry.
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+RETRY_DELAYS = (1.0, 2.0)
 
 # south, west, north, east in degrees
 Rectangle = tuple[float, float, float, float]
@@ -124,16 +129,25 @@ def search_google_places(
     if page_token:
         body["pageToken"] = page_token
 
-    try:
-        response = requests.post(
-            SEARCH_URL,
-            json=body,
-            headers={"X-Goog-Api-Key": settings.GOOGLE_PLACES_API_KEY, "X-Goog-FieldMask": FIELD_MASK},
-            timeout=settings.SEARCH_TIMEOUT_SECONDS,
-        )
-    except requests.RequestException as exc:
-        return [], None, f"Google Places request failed: {exc.__class__.__name__}"
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        try:
+            response = requests.post(
+                SEARCH_URL,
+                json=body,
+                headers={"X-Goog-Api-Key": settings.GOOGLE_PLACES_API_KEY, "X-Goog-FieldMask": FIELD_MASK},
+                timeout=settings.SEARCH_TIMEOUT_SECONDS,
+            )
+        except requests.RequestException as exc:
+            # No answer: Google may still have counted it, so it stays counted.
+            return [], None, f"Google Places request failed: {exc.__class__.__name__}"
+        if response.status_code in RETRY_STATUSES and attempt < len(RETRY_DELAYS):
+            logger.warning("[Google Places] HTTP %d, retrying in %.0fs", response.status_code, RETRY_DELAYS[attempt])
+            time.sleep(RETRY_DELAYS[attempt])
+            continue
+        break
     if response.status_code != 200:
+        # An error response is not billed, so it doesn't count as spend or toward the limit.
+        release_call("google_places_requests")
         return [], None, _error_message(response)
 
     payload = response.json()

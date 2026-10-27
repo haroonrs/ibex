@@ -50,6 +50,8 @@ class LeadSource(BaseModel):
     business_types: List[str] = Field(default_factory=list)
     evidence_urls: List[str] = Field(default_factory=list)
     verification_status: str = "discovered"
+    # Every source that listed this business (e.g. ["yellow_pages", "google_places"]).
+    found_by: List[str] = Field(default_factory=list)
     stitching_instructions: Optional[str] = Field(
         default=None,
         description=(
@@ -89,6 +91,8 @@ class Lead(BaseModel):
     rating: Optional[float] = None
     review_count: Optional[int] = None
     business_status: Optional[str] = None
+    # Every source that listed this business (e.g. ["yellow_pages", "google_places"]).
+    found_by: List[str] = Field(default_factory=list)
 
 
 class LeadList(BaseModel):
@@ -157,6 +161,8 @@ class DiscoveryMetrics(BaseModel):
     provider_counts: Dict[str, int] = Field(default_factory=dict)
     rejection_counts: Dict[str, int] = Field(default_factory=dict)
     provider_errors: Dict[str, int] = Field(default_factory=dict)
+    # The first error message per source, so a person can see why one added nothing.
+    provider_error_samples: Dict[str, str] = Field(default_factory=dict)
     # Queries a paid provider refused because the run's request limit was used up.
     stopped_by_limit: Dict[str, int] = Field(default_factory=dict)
     exhausted_before_target: bool = False

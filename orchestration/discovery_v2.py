@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, wait
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import logging
 import re
 import threading
@@ -65,6 +65,12 @@ class Candidate:
     # Set by a fetcher that already knows this result must not be used (for
     # example a business in another city); counted under that name.
     reject_reason: Optional[str] = None
+    # Every source that listed this business; a merge adds the other source.
+    found_by: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.found_by:
+            self.found_by = [self.provider]
 
 
 PageCursor = str | int | None
@@ -401,6 +407,28 @@ def _merge_candidate(existing: Candidate, other: Candidate) -> None:
     existing.business_types = list(dict.fromkeys([*(existing.business_types or []), *(other.business_types or [])])) or None
     existing.evidence_urls = list(dict.fromkeys([*(existing.evidence_urls or []), *(other.evidence_urls or [])])) or None
     existing.structured = existing.structured or other.structured
+    existing.found_by = list(dict.fromkeys([*existing.found_by, *other.found_by]))
+
+
+# Sources that cost money per request. When one is asked for, it is guaranteed
+# part of the businesses checked instead of being crowded out by free sources
+# that happen to be listed first.
+PAID_PROVIDERS = {"google_places"}
+
+
+def select_candidates(candidates: list[Candidate], limit: int) -> list[Candidate]:
+    """The ``limit`` businesses to check. Normally the first ones found (free
+    sources first); but a paid source's businesses (including ones another
+    source also listed) get up to half the slots, so asking for it always shows."""
+    if len(candidates) <= limit:
+        return candidates
+    paid = [c for c in candidates if PAID_PROVIDERS & set(c.found_by)]
+    chosen = {id(c) for c in paid[: (limit + 1) // 2]}
+    for candidate in candidates:
+        if len(chosen) >= limit:
+            break
+        chosen.add(id(candidate))
+    return [c for c in candidates if id(c) in chosen]
 
 
 def _to_source(candidate: Candidate, campaign_id: str) -> LeadSource:
@@ -424,6 +452,7 @@ def _to_source(candidate: Candidate, campaign_id: str) -> LeadSource:
         business_types=candidate.business_types or [],
         evidence_urls=candidate.evidence_urls or [candidate.url],
         verification_status="discovered",
+        found_by=list(candidate.found_by),
         stitching_instructions=(
             "Use this public directory result to locate and verify the official business website."
             if candidate.provider in DIRECTORY_PROVIDERS and not _is_own_site(candidate.url)
@@ -471,6 +500,7 @@ def discover_sources_v2(
     rejected: Counter[str] = Counter()
     errors: Counter[str] = Counter()
     limit_stops: Counter[str] = Counter()
+    error_samples: dict[str, str] = {}
     lock = threading.Lock()
     if google_unavailable:
         errors["google_places"] += 1
@@ -544,6 +574,7 @@ def discover_sources_v2(
                 metrics.queries_executed += 1
                 if error:
                     errors[query.provider] += 1
+                    error_samples.setdefault(query.provider, error[:200])
                 report()
             if error:
                 logger.warning(
@@ -588,13 +619,13 @@ def discover_sources_v2(
     finally:
         pool.shutdown(wait=not stopped(), cancel_futures=True)
 
-    sources = [_to_source(candidate, campaign.campaign_id) for candidate in accepted.values()]
-    sources = sources[:source_count]
+    sources = [_to_source(candidate, campaign.campaign_id) for candidate in select_candidates(list(accepted.values()), source_count)]
     metrics.unique_candidates = len(accepted)
     metrics.sources_selected = len(sources)
     metrics.provider_counts = dict(provider_counts)
     metrics.rejection_counts = dict(rejected)
     metrics.provider_errors = dict(errors)
+    metrics.provider_error_samples = dict(error_samples)
     metrics.stopped_by_limit = dict(limit_stops)
     metrics.exhausted_before_target = len(accepted) < target
     return sources, metrics

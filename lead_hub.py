@@ -97,6 +97,7 @@ def web_scraping_lead(lead: Lead, campaign: CampaignTarget, summary: RunSummary)
             "source_urls": lead.source_urls,
             "google_maps_url": lead.google_maps_url,
             "business_status": lead.business_status,
+            "found_by": lead.found_by,
         },
     }
 

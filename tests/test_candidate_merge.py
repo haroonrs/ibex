@@ -1,7 +1,7 @@
 import unittest
 
 from orchestration.discovery_v2 import (
-    Candidate, _candidate_keys, _merge_candidate, _phone_key, discover_sources_v2,
+    Candidate, _candidate_keys, _merge_candidate, _phone_key, discover_sources_v2, select_candidates,
 )
 from schemas import CampaignTarget, DiscoveryOptions
 
@@ -97,6 +97,26 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(len(sources), 1)
         self.assertEqual(metrics.rejection_counts, {"duplicate_across_sources": 1})
 
+    def test_a_candidate_knows_its_own_source_and_a_merge_adds_the_other(self):
+        self.assertEqual(yp().found_by, ["yellow_pages"])
+        self.assertEqual(google().found_by, ["google_places"])
+
+        sources, _ = run(("yellow_pages", [yp()]), ("google_places", [google()]))
+        self.assertEqual(sources[0].found_by, ["yellow_pages", "google_places"])
+
+        sources, _ = run(("google_places", [google()]), ("yellow_pages", [yp()]))
+        self.assertEqual(sources[0].found_by, ["google_places", "yellow_pages"])
+
+    def test_a_business_found_by_one_source_lists_only_that_source(self):
+        sources, _ = run(("yellow_pages", [yp(name="Solo Dental", phone="972-555-0777")]), ("google_places", [google()]))
+        by_name = {s.source_name: s.found_by for s in sources}
+        self.assertEqual(by_name["Solo Dental"], ["yellow_pages"])
+        self.assertEqual(by_name["Alpha Dental"], ["google_places"])
+
+    def test_the_same_source_twice_is_not_listed_twice(self):
+        sources, _ = run(("google_places", [google(), google()]))
+        self.assertEqual(sources[0].found_by, ["google_places"])
+
     def test_merge_keeps_existing_values_and_only_fills_gaps(self):
         existing = yp(phone="972-555-0100", address="1 Main St")
         other = google(phone="972-555-0100")
@@ -106,6 +126,84 @@ class MergeTests(unittest.TestCase):
 
         self.assertEqual(existing.address, "1 Main St")  # not overwritten
         self.assertEqual(existing.place_id, "ChIJ-1")  # gap filled
+
+
+EXCHANGE = {"yellow_pages": "555", "google_places": "556", "openstreetmap": "557"}
+
+
+def many(provider, n, prefix):
+    # each source gets its own phone numbers, so they are different businesses
+    return [Candidate(provider, f"{prefix}{i}", f"https://{prefix}{i}.example/", "Dentists", "McKinney", phone=f"972-{EXCHANGE[provider]}-{i:04d}",
+                      place_id=f"{prefix}{i}" if provider == "google_places" else None, structured=True) for i in range(n)]
+
+
+class FairShareTests(unittest.TestCase):
+    def found_by_google(self, candidates):
+        return [c for c in candidates if "google_places" in c.found_by]
+
+    def test_free_sources_listed_first_do_not_crowd_out_google(self):
+        candidates = many("yellow_pages", 30, "yp") + many("google_places", 20, "g")
+
+        chosen = select_candidates(candidates, 15)
+
+        self.assertEqual(len(chosen), 15)
+        self.assertEqual(len(self.found_by_google(chosen)), 8)  # half, rounded up
+        self.assertEqual(len([c for c in chosen if c.provider == "yellow_pages"]), 7)
+
+    def test_without_a_paid_source_the_first_found_win_as_before(self):
+        candidates = many("yellow_pages", 30, "yp") + many("openstreetmap", 20, "osm")
+
+        chosen = select_candidates(candidates, 15)
+
+        self.assertEqual([c.name for c in chosen], [f"yp{i}" for i in range(15)])
+
+    def test_when_google_found_few_the_free_sources_fill_the_rest(self):
+        candidates = many("yellow_pages", 30, "yp") + many("google_places", 3, "g")
+
+        chosen = select_candidates(candidates, 15)
+
+        self.assertEqual(len(chosen), 15)
+        self.assertEqual(len(self.found_by_google(chosen)), 3)
+
+    def test_everything_is_kept_when_there_is_room(self):
+        candidates = many("yellow_pages", 5, "yp") + many("google_places", 5, "g")
+        self.assertEqual(select_candidates(candidates, 15), candidates)
+
+    def test_a_business_both_sources_found_counts_as_google(self):
+        merged = yp(name="Both Dental")
+        _merge_candidate(merged, google(name="Both Dental"))
+        candidates = [merged] + many("yellow_pages", 30, "yp")
+
+        chosen = select_candidates(candidates, 10)
+
+        self.assertIn(merged, chosen)
+
+    def test_the_order_of_the_chosen_businesses_is_kept(self):
+        candidates = many("yellow_pages", 30, "yp") + many("google_places", 20, "g")
+        chosen = select_candidates(candidates, 15)
+        self.assertEqual(chosen, [c for c in candidates if c in chosen])
+
+    def test_discovery_applies_the_share(self):
+        sources, _ = run(("yellow_pages", many("yellow_pages", 30, "yp")), ("google_places", many("google_places", 20, "g")))
+        self.assertEqual(len(sources), 50)  # run() asks for 50: everything fits
+
+        options = DiscoveryOptions(providers=["yellow_pages", "google_places"], max_pages_per_query=1)
+        fetchers = {"yellow_pages": lambda q, c, n: (many("yellow_pages", 30, "yp"), None, None),
+                    "google_places": lambda q, c, n: (many("google_places", 20, "g"), None, None)}
+        sources, _ = discover_sources_v2(CAMPAIGN, 15, 10, options, fetchers)
+        self.assertEqual(len(sources), 15)
+        self.assertEqual(len([s for s in sources if "google_places" in s.found_by]), 8)
+
+
+class ErrorSampleTests(unittest.TestCase):
+    def test_the_first_error_message_is_kept_so_a_person_can_see_why(self):
+        def failing(query, cursor, size):
+            return [], None, "Google Places returned HTTP 503: The service is currently unavailable."
+
+        _, metrics = discover_sources_v2(CAMPAIGN, 10, 10, DiscoveryOptions(providers=["google_places"]), {"google_places": failing})
+
+        self.assertEqual(metrics.provider_errors, {"google_places": 1})
+        self.assertEqual(metrics.provider_error_samples, {"google_places": "Google Places returned HTTP 503: The service is currently unavailable."})
 
 
 if __name__ == "__main__":
