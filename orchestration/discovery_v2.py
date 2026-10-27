@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 import re
 import threading
@@ -16,7 +16,8 @@ import requests
 
 from config.settings import get_settings
 from schemas import CampaignTarget, DiscoveryMetrics, DiscoveryOptions, LeadSource
-from tools.openstreetmap import search_openstreetmap
+from tools.google_places import LIMIT_REACHED, Rectangle, grid_cells, search_google_places
+from tools.openstreetmap import place_bounds, search_openstreetmap
 from tools.search_chain import search as web_search_results
 from tools.yellow_pages import PAGE_SIZE as YELLOW_PAGES_PAGE_SIZE, search_yellow_pages
 from usage import count_call, submit_in_context
@@ -33,6 +34,8 @@ class DiscoveryQuery:
     # State/region added to the search text so "Irvine" means Irvine, California.
     region: str = ""
     country: str = ""
+    # Google Places only: the map cell (south, west, north, east) this query searches.
+    cell: Optional[Rectangle] = None
 
     @property
     def place(self) -> str:
@@ -59,6 +62,9 @@ class Candidate:
     # A directory/map entry for one business (not a web page that might be a
     # list or an article).
     structured: bool = False
+    # Set by a fetcher that already knows this result must not be used (for
+    # example a business in another city); counted under that name.
+    reject_reason: Optional[str] = None
 
 
 PageCursor = str | int | None
@@ -76,7 +82,7 @@ DIRECTORY_HOSTS = (
     # Pages Yellow Pages hosts for listed businesses.
     "localsearch.com", "placeweb.site", "yp.com",
 )
-DIRECTORY_PROVIDERS = {"yellow_pages", "openstreetmap", "sulekha", "chambers"}
+DIRECTORY_PROVIDERS = {"yellow_pages", "openstreetmap", "sulekha", "chambers", "google_places"}
 
 # Sites whose pages describe many businesses (reviews, delivery, listicles,
 # news): a result there is never one business's own page.
@@ -209,6 +215,110 @@ def _openstreetmap_fetch(
     return candidates, None, None
 
 
+_STATE_ZIP = re.compile(r"^[A-Z]{2}\s+\d{5}(?:-?\d{4})?$")  # ZIP or ZIP+4, with or without the dash
+
+
+def _norm_place(value: str) -> str:
+    text = re.sub(r"[^a-z0-9 ]", " ", value.casefold())
+    text = re.sub(r"\bsaint\b", "st", text)
+    text = re.sub(r"\bmount\b", "mt", text)
+    return " ".join(text.split())
+
+
+def address_city(address: Optional[str]) -> Optional[str]:
+    """The city of a Google-style US address ("5700 Virginia Pkwy, McKinney, TX
+    75071, USA"), or ``None`` when the address isn't in that shape."""
+    parts = [part.strip() for part in (address or "").split(",") if part.strip()]
+    if len(parts) >= 3 and parts[-1].upper() in {"USA", "UNITED STATES"} and _STATE_ZIP.match(parts[-2]):
+        return parts[-3]
+    return None
+
+
+def outside_area(address: Optional[str], location: str) -> bool:
+    """True only when the address clearly names a different city (or ZIP code)
+    than the one searched. An address that can't be read is kept."""
+    wanted = location.split(",")[0].strip()
+    if not wanted:
+        return False
+    if wanted.isdigit():  # a ZIP code
+        return bool(re.search(r"\b\d{5}\b", address or "")) and wanted[:5] not in (address or "")
+    found = address_city(address)
+    return found is not None and _norm_place(found) != _norm_place(wanted)
+
+
+def _google_places_fetch(
+    query: DiscoveryQuery,
+    cursor: PageCursor,
+    page_size: int,
+) -> tuple[list[Candidate], PageCursor, Optional[str]]:
+    """Businesses from Google Places (paid; only when a run asks for it): one
+    page of a text search over this query's map cell. ``cursor`` is Google's
+    page token."""
+    place = ", ".join(part for part in (query.place, query.country) if part)
+    businesses, next_token, error = search_google_places(
+        f"{query.category} in {place}", rectangle=query.cell, page_token=str(cursor) if cursor else None
+    )
+    if error:
+        return [], None, error
+    # Map cells reach a little past a city's edge. A statewide query (no region
+    # on it) has no city to hold results to.
+    check_area = bool(query.region) or query.location.strip().isdigit()
+    candidates = [
+        Candidate(
+            provider=query.provider,
+            name=item["name"],
+            url=item["website"] or item["maps_url"] or "",
+            category=query.category,
+            city=query.location,
+            address=item["address"],
+            phone=item["phone"],
+            place_id=item["place_id"],
+            maps_url=item["maps_url"],
+            rating=item["rating"],
+            review_count=item["review_count"],
+            business_status=item["business_status"],
+            business_types=item["types"],
+            evidence_urls=[u for u in (item["website"], item["maps_url"]) if u],
+            structured=True,
+            reject_reason="outside_area" if check_area and outside_area(item["address"], query.location) else None,
+        )
+        for item in businesses
+    ]
+    return candidates, next_token, None
+
+
+def _google_cells_for(query: DiscoveryQuery) -> list[Rectangle]:
+    """The map cells covering this query's place, or ``[]`` when the place can't be located."""
+    settings = get_settings()
+    place = ", ".join(part for part in (query.place, query.country) if part)
+    try:
+        bounds = place_bounds(place)
+    except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
+        logger.warning("[Google Places] could not look up the area %r: %s", place, exc)
+        return []
+    if bounds is None:
+        return []
+    return grid_cells(bounds, settings.GOOGLE_PLACES_CELL_KM, settings.GOOGLE_PLACES_MAX_CELLS_PER_LOCATION)
+
+
+def expand_google_cells(
+    plan: list[DiscoveryQuery],
+    cells_for: Optional[Callable[[DiscoveryQuery], list[Rectangle]]] = None,
+) -> list[DiscoveryQuery]:
+    """Replace each Google Places query by one query per map cell of its place,
+    so a whole city is covered instead of Google's first 60 results. A place
+    that can't be located keeps its single, uncelled query."""
+    cells_for = cells_for or _google_cells_for
+    expanded: list[DiscoveryQuery] = []
+    for query in plan:
+        cells = cells_for(query) if query.provider == "google_places" and query.cell is None else []
+        if cells:
+            expanded.extend(replace(query, cell=cell) for cell in cells)
+        else:
+            expanded.append(query)
+    return expanded
+
+
 def _web_search_fetch(
     query: DiscoveryQuery,
     cursor: PageCursor,
@@ -255,6 +365,44 @@ def _candidate_key(candidate: Candidate) -> str:
     return f"name:{normalized}:{location}"
 
 
+def _phone_key(phone: Optional[str]) -> Optional[str]:
+    """A North American phone number as ``phone:<10 digits>``, or ``None``."""
+    digits = re.sub(r"\D", "", phone or "")
+    if len(digits) == 11 and digits.startswith("1"):
+        digits = digits[1:]
+    return f"phone:{digits}" if len(digits) == 10 and digits[0] in "23456789" else None
+
+
+def _candidate_keys(candidate: Candidate) -> list[str]:
+    """Every identity a listing can be recognised by: its Google place ID, its
+    phone number, and (without a place ID) its website or name. Two listings that
+    share any one of them are the same business, even from different sources.
+    A website alone never joins two Google places, so chain branches stay apart."""
+    keys = []
+    if candidate.place_id:
+        keys.append(f"place:{candidate.place_id}")
+    phone = _phone_key(candidate.phone)
+    if phone:
+        keys.append(phone)
+    primary = _candidate_key(candidate)
+    if not primary.startswith("place:"):
+        keys.append(primary)
+    return list(dict.fromkeys(keys))
+
+
+def _merge_candidate(existing: Candidate, other: Candidate) -> None:
+    """Fill in what ``existing`` lacks from ``other``, a second listing of the
+    same business (for example Yellow Pages and Google Places)."""
+    for field in ("address", "phone", "place_id", "maps_url", "rating", "review_count", "business_status", "email"):
+        if getattr(existing, field) in (None, "") and getattr(other, field) not in (None, ""):
+            setattr(existing, field, getattr(other, field))
+    if not _is_own_site(existing.url) and _is_own_site(other.url):
+        existing.url = other.url  # the business's own site beats a directory page
+    existing.business_types = list(dict.fromkeys([*(existing.business_types or []), *(other.business_types or [])])) or None
+    existing.evidence_urls = list(dict.fromkeys([*(existing.evidence_urls or []), *(other.evidence_urls or [])])) or None
+    existing.structured = existing.structured or other.structured
+
+
 def _to_source(candidate: Candidate, campaign_id: str) -> LeadSource:
     provider_label = candidate.provider.replace("_", " ")
     return LeadSource(
@@ -295,6 +443,13 @@ def discover_sources_v2(
 ) -> tuple[list[LeadSource], DiscoveryMetrics]:
     stopped = should_stop or (lambda: False)
     plan = build_discovery_plan(campaign, options)
+    google_unavailable = False
+    if provider_fetchers is None and any(query.provider == "google_places" for query in plan):
+        if get_settings().GOOGLE_PLACES_API_KEY:
+            plan = expand_google_cells(plan)
+        else:
+            google_unavailable = True
+            plan = [query for query in plan if query.provider != "google_places"]
     target = min(1000, max(source_count, lead_count) * options.oversampling_factor)
     metrics = DiscoveryMetrics(
         requested_sources=source_count,
@@ -305,15 +460,21 @@ def discover_sources_v2(
     fetchers = provider_fetchers or {
         "yellow_pages": _yellow_pages_fetch,
         "openstreetmap": _openstreetmap_fetch,
+        "google_places": _google_places_fetch,
         "web_search": _web_search_fetch,
         "chambers": _web_search_fetch,
         "sulekha": _web_search_fetch,
     }
     accepted: dict[str, Candidate] = {}
+    index: dict[str, str] = {}  # any identity of an accepted business -> its key in ``accepted``
     provider_counts: Counter[str] = Counter()
     rejected: Counter[str] = Counter()
     errors: Counter[str] = Counter()
+    limit_stops: Counter[str] = Counter()
     lock = threading.Lock()
+    if google_unavailable:
+        errors["google_places"] += 1
+        logger.warning("[Google Places] requested but GOOGLE_PLACES_API_KEY is not set; skipping it")
 
     def report() -> None:
         if progress:
@@ -329,6 +490,9 @@ def discover_sources_v2(
         """Merge one page of results (caller holds the lock)."""
         metrics.raw_candidates += len(candidates)
         for candidate in candidates:
+            if candidate.reject_reason:
+                rejected[candidate.reject_reason] += 1
+                continue
             if not candidate.name.strip():
                 rejected["missing_name"] += 1
                 continue
@@ -343,11 +507,18 @@ def discover_sources_v2(
             if not (candidate.place_id or candidate.structured) and is_listing_or_article(candidate):
                 rejected["list_or_article"] += 1
                 continue
-            key = _candidate_key(candidate)
-            if key in accepted:
-                rejected["duplicate"] += 1
+            keys = _candidate_keys(candidate)
+            canonical = next((index[key] for key in keys if key in index), None)
+            if canonical is not None:
+                existing = accepted[canonical]
+                rejected["duplicate" if existing.provider == candidate.provider else "duplicate_across_sources"] += 1
+                _merge_candidate(existing, candidate)
+                for key in keys:
+                    index.setdefault(key, canonical)
                 continue
-            accepted[key] = candidate
+            accepted[keys[0]] = candidate
+            for key in keys:
+                index[key] = keys[0]
             provider_counts[candidate.provider] += 1
 
     def run_query(query: DiscoveryQuery, accepted_before: int) -> list[list[Candidate]]:
@@ -363,6 +534,12 @@ def discover_sources_v2(
             if stopped():
                 break
             candidates, next_cursor, error = fetcher(query, cursor, options.results_per_query)
+            if error and error.startswith(LIMIT_REACHED):
+                # A paid source used up its request allowance: nothing was
+                # sent, so it is neither an executed query nor an error.
+                with lock:
+                    limit_stops[query.provider] += 1
+                break
             with lock:
                 metrics.queries_executed += 1
                 if error:
@@ -418,5 +595,6 @@ def discover_sources_v2(
     metrics.provider_counts = dict(provider_counts)
     metrics.rejection_counts = dict(rejected)
     metrics.provider_errors = dict(errors)
+    metrics.stopped_by_limit = dict(limit_stops)
     metrics.exhausted_before_target = len(accepted) < target
     return sources, metrics

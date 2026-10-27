@@ -23,6 +23,7 @@ from config.settings import get_settings
 CALL_PRICES: dict[str, Optional[str]] = {
     "free_searches": None,
     "directory_pages": None,
+    "google_places_requests": "GOOGLE_PLACES_COST_PER_REQUEST",
     "tavily_searches": "TAVILY_COST_PER_SEARCH",
     "brave_searches": "BRAVE_COST_PER_SEARCH",
 }
@@ -52,6 +53,15 @@ class RunUsage:
     def count(self, kind: str, n: int = 1) -> None:
         with self._lock:
             self.calls[kind] = self.calls.get(kind, 0) + n
+
+    def reserve(self, kind: str, limit: int) -> bool:
+        """Count one ``kind`` call unless the run already used ``limit`` of them.
+        Atomic, so parallel workers can't overshoot a spending cap."""
+        with self._lock:
+            if self.calls.get(kind, 0) >= limit:
+                return False
+            self.calls[kind] = self.calls.get(kind, 0) + 1
+            return True
 
     def snapshot(self) -> dict[str, Any]:
         """JSON-ready totals with estimated costs in USD."""
@@ -103,6 +113,13 @@ def count_call(kind: str, n: int = 1) -> None:
     usage = _current.get()
     if usage is not None:
         usage.count(kind, n)
+
+
+def reserve_call(kind: str, limit: int) -> bool:
+    """Count a paid call against the current run, or refuse it when the run's
+    ``limit`` is used up. Outside a tracked run there is nothing to cap."""
+    usage = _current.get()
+    return True if usage is None else usage.reserve(kind, limit)
 
 
 def submit_in_context(executor: Any, fn: Any, *args: Any) -> Any:

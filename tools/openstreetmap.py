@@ -96,28 +96,43 @@ def _headers() -> dict[str, str]:
     return {"User-Agent": get_settings().OSM_USER_AGENT}
 
 
-@lru_cache(maxsize=512)
-def area_id(place: str) -> Optional[int]:
-    """Overpass area id of a city/state/country name, via Nominatim (cached)."""
+def _nominatim_search(params: dict[str, Any]) -> list[dict[str, Any]]:
+    """One Nominatim search, throttled to its policy of one request per second."""
     global _last_nominatim_call
     settings = get_settings()
-    with _nominatim_lock:  # Nominatim's policy: at most one request per second
+    with _nominatim_lock:
         wait = 1.0 - (time.monotonic() - _last_nominatim_call)
         if wait > 0:
             time.sleep(wait)
         _last_nominatim_call = time.monotonic()
         response = requests.get(
             f"{settings.NOMINATIM_URL.rstrip('/')}/search",
-            params={"q": place, "format": "json", "limit": 5},
+            params={**params, "format": "json"},
             headers=_headers(),
             timeout=settings.SEARCH_TIMEOUT_SECONDS,
         )
     response.raise_for_status()
-    for item in response.json():
+    return response.json()
+
+
+@lru_cache(maxsize=512)
+def area_id(place: str) -> Optional[int]:
+    """Overpass area id of a city/state/country name, via Nominatim (cached)."""
+    for item in _nominatim_search({"q": place, "limit": 5}):
         # Only boundaries (relations) have an Overpass area.
         if item.get("osm_type") == "relation":
             return 3_600_000_000 + int(item["osm_id"])
     return None
+
+
+@lru_cache(maxsize=512)
+def place_bounds(place: str) -> Optional[tuple[float, float, float, float]]:
+    """``(south, west, north, east)`` of a city/area name, via Nominatim (cached)."""
+    items = _nominatim_search({"q": place, "limit": 1})
+    if not items:
+        return None
+    south, north, west, east = (float(v) for v in items[0]["boundingbox"])  # Nominatim's order
+    return south, west, north, east
 
 
 def tag_filters(category: str) -> list[str]:

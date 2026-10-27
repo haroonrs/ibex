@@ -55,6 +55,20 @@ class Settings(BaseSettings):
     SEARCH_PROVIDER_COOLDOWN_SECONDS: int = 120
     SEARCH_CACHE_TTL_SECONDS: int = 3600
 
+    # --- Google Places discovery (tools/google_places.py) ----------------------
+    # Paid, and used only when a run asks for the "google_places" provider.
+    # Needs billing enabled and "Places API (New)" turned on for the key.
+    GOOGLE_PLACES_API_KEY: Optional[str] = None
+    # Hard stop: Places requests allowed in ONE run (each is billed).
+    GOOGLE_PLACES_MAX_REQUESTS_PER_RUN: int = 100
+    # List price of a Text Search that returns phone and website (Enterprise tier),
+    # USD per request; the first 1,000 requests a month are free. An estimate only.
+    GOOGLE_PLACES_COST_PER_REQUEST: float = 0.035
+    # One search returns at most 60 places, so a city is split into map cells of
+    # about this many km a side, never more than the cap per location.
+    GOOGLE_PLACES_CELL_KM: float = 6.0
+    GOOGLE_PLACES_MAX_CELLS_PER_LOCATION: int = 25
+
     # --- OpenStreetMap discovery (tools/openstreetmap.py) ----------------------
     NOMINATIM_URL: str = "https://nominatim.openstreetmap.org"
     # Public Overpass servers are often busy; each is tried in turn.

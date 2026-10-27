@@ -154,6 +154,8 @@ class DiscoveryMetrics(BaseModel):
     provider_counts: Dict[str, int] = Field(default_factory=dict)
     rejection_counts: Dict[str, int] = Field(default_factory=dict)
     provider_errors: Dict[str, int] = Field(default_factory=dict)
+    # Queries a paid provider refused because the run's request limit was used up.
+    stopped_by_limit: Dict[str, int] = Field(default_factory=dict)
     exhausted_before_target: bool = False
     enrichment_batches: int = 0
     sources_attempted: int = 0

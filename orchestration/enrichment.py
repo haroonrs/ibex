@@ -56,6 +56,11 @@ def _is_own_site(url: Optional[str]) -> bool:
     return bool(host) and not any(host == d or host.endswith(f".{d}") for d in NOT_OWN_SITE)
 
 
+def _is_google(url: Optional[str]) -> bool:
+    host = _host(url)
+    return host == "google.com" or host.endswith(".google.com")
+
+
 def search_name(name: str) -> str:
     """Business name for a quoted search: directory titles often append the
     address or a tagline ("Eric Kim, DDS - Blair G Ota Inc, 4980 Barranca...")."""
@@ -164,7 +169,7 @@ def gather_evidence(
         website = next((r["link"] for r in results if _is_own_site(r.get("link")) and is_business_site(r, name)), None)
 
     pages: list[dict[str, Any]] = []
-    if source.url and not _is_own_site(source.url) and _host(source.url) != "google.com":
+    if source.url and not _is_own_site(source.url) and not _is_google(source.url):
         pages.append(_scrape(source.url))  # the directory listing itself often has a phone
     if website:
         home = _scrape(website)  # also follows the site's Contact/About links for an email
