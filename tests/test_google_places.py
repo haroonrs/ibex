@@ -147,6 +147,26 @@ class GooglePlacesTests(unittest.TestCase):
         self.assertIn("limit reached (2 per run)", results[2][2])
         self.assertEqual(usage.calls["google_places_requests"], 2)
 
+    @mock.patch.object(google_places.requests, "post")
+    def test_a_run_can_lower_the_limit_but_never_raise_it(self, post):
+        post.return_value = response(body={"places": []})
+
+        lower = RunUsage()
+        lower.limits["google_places_requests"] = 3  # the run asked for 3; the server allows 100
+        with track_usage(lower):
+            results = [google_places.search_google_places("dentist") for _ in range(5)]
+        self.assertEqual([r[2] is None for r in results], [True, True, True, False, False])
+        self.assertIn("(3 per run)", results[3][2])
+
+        post.reset_mock()
+        self.get_settings.return_value = settings(cap=2)  # the server allows 2; the run asked for 50
+        higher = RunUsage()
+        higher.limits["google_places_requests"] = 50
+        with track_usage(higher):
+            results = [google_places.search_google_places("dentist") for _ in range(4)]
+        self.assertEqual(post.call_count, 2)
+        self.assertIn("(2 per run)", results[2][2])
+
     def test_reserve_is_atomic_under_parallel_workers(self):
         from concurrent.futures import ThreadPoolExecutor
 

@@ -42,6 +42,8 @@ def run_sourcing_campaign_v2(
     started_at = datetime.now(timezone.utc)
     run_id = str(uuid4())
     usage = usage or RunUsage()
+    if discovery_options.google_max_requests:
+        usage.limits["google_places_requests"] = discovery_options.google_max_requests
     stopped = should_stop or (lambda: False)
     with track_usage(usage):
         sources, discovery_metrics = discover_sources_v2(

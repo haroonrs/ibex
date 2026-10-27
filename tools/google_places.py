@@ -23,7 +23,7 @@ from typing import Any, Optional
 import requests
 
 from config.settings import get_settings
-from usage import reserve_call
+from usage import effective_limit, reserve_call
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +108,7 @@ def search_google_places(
     settings = get_settings()
     if not settings.GOOGLE_PLACES_API_KEY:
         return [], None, "GOOGLE_PLACES_API_KEY is not set"
-    limit = settings.GOOGLE_PLACES_MAX_REQUESTS_PER_RUN
+    limit = effective_limit("google_places_requests", settings.GOOGLE_PLACES_MAX_REQUESTS_PER_RUN)
     if not reserve_call("google_places_requests", limit):
         return [], None, f"{LIMIT_REACHED} ({limit} per run)"
 

@@ -222,6 +222,39 @@ class RequestLimitTests(unittest.TestCase):
         self.assertEqual(metrics.stopped_by_limit, {})
 
 
+class RunLimitOptionTests(unittest.TestCase):
+    def test_the_runs_google_limit_is_applied_to_its_usage(self):
+        from orchestration import lead_pipeline
+        from usage import RunUsage
+
+        campaign = CampaignTarget(state="Texas", cities_or_areas=["McKinney"], industries=["Dentists"])
+        usage = RunUsage()
+        with mock.patch.object(lead_pipeline, "discover_sources_v2", return_value=([], mock.Mock(enrichment_batches=0, sources_attempted=0, enrichment_errors=0, model_dump=lambda: {}))):
+            lead_pipeline.run_sourcing_campaign_v2(campaign, 10, 10, DiscoveryOptions(providers=["google_places"], google_max_requests=7), usage=usage)
+
+        self.assertEqual(usage.limits, {"google_places_requests": 7})
+
+    def test_no_option_means_no_run_limit(self):
+        from orchestration import lead_pipeline
+        from usage import RunUsage
+
+        campaign = CampaignTarget(state="Texas", cities_or_areas=["McKinney"], industries=["Dentists"])
+        usage = RunUsage()
+        with mock.patch.object(lead_pipeline, "discover_sources_v2", return_value=([], mock.Mock(enrichment_batches=0, sources_attempted=0, enrichment_errors=0, model_dump=lambda: {}))):
+            lead_pipeline.run_sourcing_campaign_v2(campaign, 10, 10, DiscoveryOptions(providers=["google_places"]), usage=usage)
+
+        self.assertEqual(usage.limits, {})
+
+    def test_the_option_is_validated(self):
+        from pydantic import ValidationError
+
+        for bad in (0, -5, 501):
+            with self.assertRaises(ValidationError):
+                DiscoveryOptions(google_max_requests=bad)
+        self.assertIsNone(DiscoveryOptions().google_max_requests)
+        self.assertEqual(DiscoveryOptions(google_max_requests=50).google_max_requests, 50)
+
+
 class StoredEndToEndTests(unittest.TestCase):
     def test_everything_from_google_reaches_the_lead_hub_record(self):
         from datetime import datetime, timezone

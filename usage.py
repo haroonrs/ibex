@@ -37,6 +37,9 @@ class RunUsage:
     output_tokens: int = 0
     llm_runs: int = 0
     calls: dict[str, int] = field(default_factory=lambda: dict.fromkeys(CALL_PRICES, 0))
+    # Per-run caps on paid calls, set from the run's own options. They can only
+    # lower the server's limit (see ``effective_limit``), never raise it.
+    limits: dict[str, int] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def add_tokens(self, model: Optional[str], metrics: Any) -> None:
@@ -113,6 +116,14 @@ def count_call(kind: str, n: int = 1) -> None:
     usage = _current.get()
     if usage is not None:
         usage.count(kind, n)
+
+
+def effective_limit(kind: str, server_limit: int) -> int:
+    """The cap on ``kind`` calls for the current run: the run's own limit when it
+    asked for a lower one, otherwise the server's."""
+    usage = _current.get()
+    run_limit = usage.limits.get(kind) if usage is not None else None
+    return min(server_limit, run_limit) if run_limit else server_limit
 
 
 def reserve_call(kind: str, limit: int) -> bool:

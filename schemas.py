@@ -140,6 +140,9 @@ class DiscoveryOptions(BaseModel):
     # When a business's website shows no email, one web search for
     # "@its-domain" to find one published elsewhere.
     search_for_emails: bool = True
+    # Google Places requests this run may spend (each is billed). Can only lower
+    # the server's GOOGLE_PLACES_MAX_REQUESTS_PER_RUN, never raise it.
+    google_max_requests: Optional[int] = Field(default=None, ge=1, le=500)
 
 
 class DiscoveryMetrics(BaseModel):
