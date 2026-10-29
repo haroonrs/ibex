@@ -12,7 +12,8 @@ COPY agents/ agents/
 COPY prompts/ prompts/
 COPY backend/ backend/
 COPY scripts/ scripts/
-COPY image_config.json privacy_policy.html ./
+COPY assets/ assets/
+COPY image_config.json flyer_templates.json privacy_policy.html ./
 
 RUN mkdir -p static
 

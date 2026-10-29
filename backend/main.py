@@ -17,12 +17,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from agents import facebook_agent, image_agent, instagram_agent, linkedin_agent, orchestrator
+from agents import facebook_agent, flyer_agent, image_agent, instagram_agent, linkedin_agent, orchestrator
 from backend.schemas import (ActivateFacebookAdRequest, ActivateLinkedInAdRequest, CreateFacebookAdRequest,
                               CreateLinkedInAdRequest, FacebookAdIdsRequest, FacebookAdInsightsRequest,
-                              FacebookAudienceEstimateRequest, GenerateImageRequest, GenerateRequest, PostRequest,
+                              FacebookAudienceEstimateRequest, FlyerRequest, GenerateImageRequest, GenerateRequest, PostRequest,
                               RetryEventRequest, SwitchProviderRequest, UpdateFacebookAdBudgetRequest)
 from core.config import settings
+from core.flyer_templates import ASSET_DIR, load_config as load_flyer_config, public_config
 from core.image_models import get_providers, load_config
 from core.model_router import AllProvidersExhaustedError, call_counter
 from tools.facebook_ads_tool import FacebookAdsError
@@ -189,6 +190,63 @@ def generate_image(req: GenerateImageRequest):
             "prompt": prompt_used,
         }
 
+    except ProviderFailedError as e:
+        return JSONResponse({
+            "success": False,
+            "provider_failed": True,
+            "failed_provider": e.failed_provider,
+            "next_provider_name": e.next_provider_name,
+            "next_provider_label": e.next_provider_label,
+            "error": str(e),
+        })
+    except Exception as e:
+        return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+
+# ---------------------------------------------------------------------------
+# Templated flyers (Generic / Service / Webinar) — see agents/flyer_agent.py
+# and flyer_templates.json.
+# ---------------------------------------------------------------------------
+
+@app.get("/flyer-templates")
+def flyer_templates():
+    return {"success": True, **public_config()}
+
+
+@app.get("/flyer-assets/{name}")
+def flyer_asset(name: str):
+    # Only files named in flyer_templates.json, never an arbitrary path.
+    files = {a["file"] for a in load_flyer_config()["assets"].values()}
+    if name not in files:
+        return JSONResponse({"success": False, "error": "Unknown asset"}, status_code=404)
+    return FileResponse(os.path.join(ASSET_DIR, name))
+
+
+@app.post("/flyer-sample")
+def flyer_sample(req: FlyerRequest):
+    """The template layout with placeholders; never calls an AI model."""
+    try:
+        return {"success": True, "image": flyer_agent.sample(req.template, req.fields)}
+    except Exception as e:
+        return JSONResponse({"success": False, "error": str(e)}, status_code=400)
+
+
+@app.post("/generate-flyer")
+def generate_flyer(req: FlyerRequest):
+    try:
+        result = flyer_agent.generate_flyer(req.template, req.fields, req.campaign, static_dir=_STATIC_DIR)
+        url = "/static/" + os.path.basename(result["path"])
+        return {
+            "success": True,
+            "template": req.template,
+            "image_url": url,
+            "clean_image_url": url,
+            "provider": load_config().get("active_provider", "openai_image"),
+            "prompt": result["prompt"],
+            "inputs": result["inputs"],
+        }
+    except flyer_agent.FlyerValidationError as e:
+        return JSONResponse({"success": False, "error": str(e), "field_errors": e.field_errors})
     except ProviderFailedError as e:
         return JSONResponse({
             "success": False,

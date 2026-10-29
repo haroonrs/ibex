@@ -22,7 +22,26 @@ class ProviderFailedError(Exception):
         self.next_provider_label = next_provider_label
 
 
-def _generate_openai_image(prompt: str, api_key: str = "", model: str = None) -> Image.Image:
+def _openai_size(model: str, aspect: float = None) -> str:
+    """Requested image size. Without an aspect (the full-poster flow) it's the
+    4:5 poster size described below. With one (a flyer's middle-artwork
+    slot), gpt-image-2+ gets a custom size of that shape (each side a
+    multiple of 16, aspect clamped to 3:1) and the older models get their
+    closest fixed preset — the composer crops the artwork to fit either way,
+    and the artwork has no text to lose."""
+    if aspect is None:
+        return "1024x1280" if model.startswith("gpt-image-2") else "1024x1536"
+    aspect = min(max(aspect, 1 / 3), 3)
+    if model.startswith("gpt-image-2"):
+        if aspect >= 1:
+            return f"1536x{max(512, round(1536 / aspect / 16) * 16)}"
+        return f"{max(512, round(1536 * aspect / 16) * 16)}x1536"
+    if aspect > 1.15:
+        return "1536x1024"
+    return "1024x1536" if aspect < 0.87 else "1024x1024"
+
+
+def _generate_openai_image(prompt: str, api_key: str = "", model: str = None, aspect: float = None) -> Image.Image:
     """gpt-image-2.5-sunburst / gpt-image-1 via the Images API — both draw
     the full poster (headline, bullets, CTA button, icons) directly rather
     than a plain photo, so `quality: "high"` matters here for legible
@@ -42,7 +61,7 @@ def _generate_openai_image(prompt: str, api_key: str = "", model: str = None) ->
     if not key:
         raise Exception("OpenAI image generation requires OPENAI_API_KEY")
     model = model or settings.openai_image_model
-    size = "1024x1280" if model.startswith("gpt-image-2") else "1024x1536"
+    size = _openai_size(model, aspect)
     r = requests.post(
         "https://api.openai.com/v1/images/generations",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
@@ -58,7 +77,7 @@ def _generate_openai_image(prompt: str, api_key: str = "", model: str = None) ->
     return Image.open(BytesIO(requests.get(data["url"], timeout=60).content)).convert("RGB")
 
 
-def _generate_openai_dalle3(prompt: str, api_key: str = "") -> Image.Image:
+def _generate_openai_dalle3(prompt: str, api_key: str = "", aspect: float = None) -> Image.Image:
     """Last-resort fallback. DALL-E 3 predates gpt-image's native text
     rendering and reliably garbles poster text/logos — this tier exists so
     the app still produces *an* image if both gpt-image tiers are down, not
@@ -71,7 +90,8 @@ def _generate_openai_dalle3(prompt: str, api_key: str = "") -> Image.Image:
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         json={
             "model": settings.openai_last_resort_image_model, "prompt": prompt[:4000],
-            "n": 1, "size": "1024x1792", "response_format": "url",
+            "n": 1, "response_format": "url",
+            "size": "1024x1792" if aspect is None or aspect < 0.87 else ("1792x1024" if aspect > 1.15 else "1024x1024"),
         },
         timeout=120,
     )
@@ -82,14 +102,16 @@ def _generate_openai_dalle3(prompt: str, api_key: str = "") -> Image.Image:
 
 _PROVIDER_FUNCS = {
     "openai_image": _generate_openai_image,
-    "openai_image_fallback": lambda prompt, api_key: _generate_openai_image(
-        prompt, api_key, model=settings.openai_fallback_image_model
+    "openai_image_fallback": lambda prompt, api_key, aspect=None: _generate_openai_image(
+        prompt, api_key, model=settings.openai_fallback_image_model, aspect=aspect
     ),
     "openai_dalle3": _generate_openai_dalle3,
 }
 
 
-def generate_background(prompt: str, config: dict) -> Image.Image:
+def generate_background(prompt: str, config: dict, aspect: float = None) -> Image.Image:
+    """aspect (width / height) asks for an image of that shape, e.g. a
+    flyer's artwork slot; None keeps the full-poster size."""
     provider = get_active_provider(config)
     name = provider["name"]
     api_key = provider.get("api_key", "")
@@ -99,7 +121,7 @@ def generate_background(prompt: str, config: dict) -> Image.Image:
     fn = _PROVIDER_FUNCS.get(name, _PROVIDER_FUNCS["openai_image"])
 
     try:
-        return fn(prompt, api_key)
+        return fn(prompt, api_key, aspect=aspect)
     except Exception as e:
         err = str(e)
         print(f"[image] provider {name} failed: {err}")

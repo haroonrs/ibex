@@ -34,6 +34,17 @@ class GenerateImageRequest(BaseModel):
     contact_url: str = ""
 
 
+class FlyerRequest(BaseModel):
+    """POST /flyer-sample and /generate-flyer. template is generic / service /
+    webinar (flyer_templates.json); fields are that template's inputs.
+    campaign is the generated campaign's context (company_name,
+    instagram_copy, image_headline, event_context, company_details), used
+    only by the Generic template's artwork prompt."""
+    template: str = "generic"
+    fields: dict = {}
+    campaign: dict = {}
+
+
 class SwitchProviderRequest(BaseModel):
     provider: str
 

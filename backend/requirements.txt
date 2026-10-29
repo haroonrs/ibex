@@ -8,6 +8,9 @@ boto3>=1.35
 beautifulsoup4>=4.12
 feedparser>=6.0
 pillow>=10.4
+qrcode>=7.4
+# zoneinfo data for webinar time zones (slim images have no system tzdata)
+tzdata>=2024.1
 holidays>=0.60
 agno>=1.1
 urllib3>=2.2
