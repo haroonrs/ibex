@@ -1,7 +1,7 @@
-"""Shared helper used by every platform copy agent (tiktok/instagram/
-twitter/facebook/linkedin) so each of those files stays focused on just its
+"""Shared helper used by every platform copy agent (instagram/
+facebook/linkedin) so each of those files stays focused on just its
 platform's prompt + posting logic instead of re-deriving the same
-Agno-Agent-with-model_router-fallback + JSON-parsing boilerplate five times.
+Agno-Agent-with-model_router-fallback + JSON-parsing boilerplate three times.
 Not itself an agent — agents/*.py files are."""
 import json
 

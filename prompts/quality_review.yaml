@@ -5,9 +5,7 @@ system: ""
 user: |
   Rate the quality of this ad campaign for {company_name} on a scale of 1-10.
 
-  TikTok: {tiktok}
   Instagram: {instagram}
-  Twitter/X: {twitter}
   Facebook: {facebook}
   LinkedIn: {linkedin}
 

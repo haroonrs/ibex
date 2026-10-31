@@ -6,7 +6,7 @@ Researches a company, ties an ad campaign to whatever's culturally relevant righ
 
 ```
 agents/     one Agno Agent-backed module per agent, run in a fixed sequence by agents/orchestrator.py:
-            research -> event -> creative brief -> per-platform copy (tiktok/instagram/twitter/facebook/linkedin) -> quality review
+            research -> event -> creative brief -> per-platform copy (instagram/facebook/linkedin) -> quality review
             image generation (image_agent.py) and social posting (each platform agent's post()) are separate,
             explicit actions triggered after the user reviews the generated copy — not part of the automatic sequence.
 tools/      atomic, single-purpose functions: scraping, RSS headlines, festival/holiday lookup, image-provider calls,
@@ -128,7 +128,7 @@ Every env var in your `.env` is passed to the backend service as-is. CORS is ope
 .venv/Scripts/python.exe -m scripts.batch_run --companies companies.json --no-post
 ```
 
-It calls the agents directly (no running backend required), logs a per-company/per-platform summary to stdout, and exits non-zero if any company's copy/image generation failed (a single dead social token doesn't fail the whole run — posting failures are logged per-platform instead). Only Instagram, Facebook, and LinkedIn have posting APIs wired up; TikTok/X copy is generated but not auto-posted.
+It calls the agents directly (no running backend required), logs a per-company/per-platform summary to stdout, and exits non-zero if any company's copy/image generation failed (a single dead social token doesn't fail the whole run — posting failures are logged per-platform instead). Instagram, Facebook, and LinkedIn are the only platforms, and all three post automatically.
 
 ## Paid ad management (Meta + LinkedIn)
 
@@ -190,5 +190,4 @@ Built and smoke-tested with `uv` (Python 3.12, `uv venv` + `uv pip install`): ev
 
 ## Known gaps / next steps
 
-- TikTok and X/Twitter have no posting API integrated (as in the original app) — copy only, for manual posting.
 - `prompts/festivals_static.yaml`'s lunar-calendar dates only cover 2026-2027 — extend before those years pass.

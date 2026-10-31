@@ -1,7 +1,7 @@
 """Runs the ad-campaign agents in a fixed sequence:
 
   research_agent -> event_agent -> creative brief -> per-platform copy
-  agents (tiktok, instagram, twitter, facebook, linkedin) -> quality review
+  agents (instagram, facebook, linkedin) -> quality review
 
 This is the "orchestration is sequential" piece of the brief — each step's
 output feeds the next, run in plain Python order rather than a free-form
@@ -13,7 +13,7 @@ platform agents' post() functions), matching the original app's UX.
 """
 import json
 
-from agents import event_agent, facebook_agent, instagram_agent, linkedin_agent, research_agent, tiktok_agent, twitter_agent
+from agents import event_agent, facebook_agent, instagram_agent, linkedin_agent, research_agent
 from agents._common import strip_json_fence
 from core.model_router import generate_text
 from core.prompt_loader import render
@@ -41,8 +41,7 @@ def _quality_review(company_name, company_data, ads):
         "quality_review",
         company_name=company_name,
         brand_tone=company_data.get("brand_tone", "professional"),
-        tiktok=ads.get("tiktok", ""), instagram=ads.get("instagram", ""),
-        twitter=ads.get("twitter", ""), facebook=ads.get("facebook", ""),
+        instagram=ads.get("instagram", ""), facebook=ads.get("facebook", ""),
         linkedin=ads.get("linkedin", ""),
     )
     try:
@@ -83,9 +82,7 @@ def run_campaign(company_name: str, product_description: str = "", ad_idea: str 
     )
 
     ads = {
-        "tiktok": tiktok_agent.write_copy(**brief),
         "instagram": instagram_agent.write_copy(**brief),
-        "twitter": twitter_agent.write_copy(**brief),
         "facebook": facebook_agent.write_copy(**brief),
         "linkedin": linkedin_agent.write_copy(**brief),
         "image_headline": image_headline,

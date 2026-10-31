@@ -413,6 +413,8 @@ def _generic(canvas, layout, values, artwork, sample, scale):
     draw = ImageDraw.Draw(canvas)
     W = canvas.size[0]
     _logo(canvas, layout["logo"])
+    if layout.get("speaker_photo"):
+        _paste(canvas, load_asset("speaker_photo"), layout["speaker_photo"], "right", "top")
     x0, top, x1, _ = layout["headline"]
     topic = " ".join(values.get("topic", "").split()) or ("Your topic" if sample else "")
     font, lines = _fit(draw, topic, "black", x1 - x0, 3, int(92 * scale), 44)

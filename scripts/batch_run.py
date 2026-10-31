@@ -8,9 +8,8 @@ Calls agents/orchestrator.py, agents/image_agent.py, and the platform
 agents' post() functions directly (no dependency on backend/main.py being
 up), so it can run standalone in a container or scheduled job.
 
-Only instagram_agent, facebook_agent, and linkedin_agent expose post() —
-tiktok and twitter copy is generated but not auto-posted (no posting API
-wired up for those platforms yet; see CLAUDE.md).
+Every platform agent (instagram_agent, facebook_agent, linkedin_agent)
+exposes post().
 
 Input is a JSON file: a list of company objects, e.g.:
 
