@@ -4,24 +4,103 @@ Republic Day, Thanksgiving, Christmas, Labor Day, Presidents Day, ...)
 precedence over ordinary trending news (sports, finance, policy) when
 "today" or "tomorrow" is one of them.
 
-Primary source: the `holidays` PyPI package, which carries India's
-optional Hindu/Islamic religious-festival categories (Diwali, Dussehra,
-Holi, Eid al-Fitr, Eid al-Adha, ...) alongside its standard US federal
-calendar. If the installed `holidays` version doesn't expose those
-categories (its API for this has changed across versions), this falls back
-to festivals_static.yaml, a small hand-maintained table.
+Sources, in order:
+  1. The editable event list: a YAML file in S3 (EVENTS_S3_BUCKET /
+     EVENTS_S3_KEY, re-read every EVENTS_REFRESH_MINUTES), so next year's
+     dates or new events can be added without a code change. If S3 can't
+     be reached or the file is invalid, the copy bundled with the code
+     (prompts/festivals_static.yaml, same format) is used instead.
+  2. The `holidays` PyPI package (India's Hindu/Islamic festival
+     categories when the installed version has them, plus the US federal
+     calendar), for dates the list doesn't name.
 
 Caveat: Eid al-Fitr and Eid al-Adha follow the lunar Hijri calendar, so
-their Gregorian dates shift every year — both the `holidays` package and
-festivals_static.yaml need periodic review to stay accurate more than a
-few years out.
+their Gregorian dates shift every year — the event list needs a yearly
+review.
 """
 import os
+import time
 from datetime import date, timedelta
 
 import yaml
 
+from core.config import settings
+
 _STATIC_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prompts", "festivals_static.yaml")
+
+# The last list read from S3 and when; reused until EVENTS_REFRESH_MINUTES pass.
+_cache = {"table": None, "loaded_at": 0.0}
+
+
+class EventListError(ValueError):
+    pass
+
+
+def parse_event_table(text: str) -> dict:
+    """Parses and checks an event list: {"YYYY-MM-DD": [{country, name}, ...]}.
+    Raises EventListError naming the first bad entry, so one typo can't
+    silently drop events."""
+    try:
+        data = yaml.safe_load(text) or {}
+    except yaml.YAMLError as e:
+        raise EventListError(f"not valid YAML: {e}")
+    if not isinstance(data, dict):
+        raise EventListError("the file must be a list of dates, one per line")
+    table = {}
+    for key, entries in data.items():
+        day = key.isoformat() if isinstance(key, date) else str(key)
+        try:
+            date.fromisoformat(day)
+        except ValueError:
+            raise EventListError(f"{day!r} is not a date in YYYY-MM-DD form")
+        if not isinstance(entries, list) or not entries:
+            raise EventListError(f"{day}: expected a list like [{{country: \"US\", name: \"...\"}}]")
+        for entry in entries:
+            if not isinstance(entry, dict) or not str(entry.get("name") or "").strip():
+                raise EventListError(f"{day}: every event needs a name")
+        table[day] = [{"country": str(e.get("country") or "US"), "name": str(e["name"]).strip()} for e in entries]
+    return table
+
+
+def _read_bundled_table() -> dict:
+    try:
+        with open(_STATIC_PATH, "r", encoding="utf-8") as f:
+            return parse_event_table(f.read())
+    except (FileNotFoundError, EventListError) as e:
+        print(f"[festival] bundled event list unusable: {e}")
+        return {}
+
+
+def _read_s3_table():
+    """The S3 event list, or None when it isn't configured, can't be read
+    or is invalid (the caller then uses the bundled copy)."""
+    if not settings.events_s3_bucket or not settings.events_s3_key:
+        return None
+    location = f"s3://{settings.events_s3_bucket}/{settings.events_s3_key}"
+    try:
+        from tools.secrets_tool import aws_client
+
+        obj = aws_client("s3").get_object(Bucket=settings.events_s3_bucket, Key=settings.events_s3_key)
+        table = parse_event_table(obj["Body"].read().decode("utf-8"))
+        print(f"[festival] loaded {len(table)} event dates from {location}")
+        return table
+    except EventListError as e:
+        print(f"[festival] {location} is invalid ({e}) — using the bundled list")
+    except Exception as e:
+        print(f"[festival] could not read {location} ({e}) — using the bundled list")
+    return None
+
+
+def load_event_table() -> dict:
+    """The current event list: S3 if available (cached for
+    EVENTS_REFRESH_MINUTES), else the bundled copy."""
+    if _cache["table"] is not None and time.time() - _cache["loaded_at"] < settings.events_refresh_minutes * 60:
+        return _cache["table"]
+    table = _read_s3_table()
+    if table is None:
+        table = _read_bundled_table()
+    _cache["table"], _cache["loaded_at"] = table, time.time()
+    return table
 
 
 def _from_holidays_package(check_date: date):
@@ -54,27 +133,16 @@ def _from_holidays_package(check_date: date):
     return hits or None
 
 
-def _from_static_table(check_date: date):
-    try:
-        with open(_STATIC_PATH, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
-    except FileNotFoundError:
-        return None
-
-    key = check_date.isoformat()
-    entries = data.get(key, [])
-    if not entries:
-        return None
-    return [(e.get("country", "India"), e.get("name", "")) for e in entries]
+def _from_event_table(check_date: date):
+    entries = load_event_table().get(check_date.isoformat(), [])
+    return [(e["country"], e["name"]) for e in entries] or None
 
 
 def get_festival_for_date(check_date: date):
     """Returns a list of (country, festival_name) tuples for the given
-    date, or None if it isn't a tracked festival/holiday."""
-    hits = _from_holidays_package(check_date)
-    if hits:
-        return hits
-    return _from_static_table(check_date)
+    date, or None if it isn't a tracked festival/holiday. The editable
+    event list wins, so an edit there always takes effect."""
+    return _from_event_table(check_date) or _from_holidays_package(check_date)
 
 
 def get_upcoming_festival():

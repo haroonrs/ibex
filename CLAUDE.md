@@ -38,10 +38,10 @@ Ad Studio's image step uses three templates (Generic / Service / Webinar), not t
 
 ## Festival precedence
 
-`skills/event_selection_skill.pick_best_event()` always calls `tools/festival_tool.get_upcoming_festival()` first. Only when that returns `None` (no tracked India/US festival or holiday today or tomorrow) does it fall through to RSS headlines + AI ranking. If you're debugging "why didn't it use the trending story I expected", check this precedence first — it's working as designed if there's a festival match.
+`skills/event_selection_skill.pick_best_event()` always calls `tools/festival_tool.get_upcoming_festival()` first. It reads the editable S3 event list first (bundled `prompts/festivals_static.yaml` if S3 fails), then the `holidays` package. Only when that returns `None` (no tracked India/US festival or holiday today or tomorrow) does it fall through to RSS headlines + AI ranking. If you're debugging "why didn't it use the trending story I expected", check this precedence first — it's working as designed if there's a festival match.
 
 ## Known soft spots
 
-- `prompts/festivals_static.yaml` has hand-entered lunar-calendar festival dates (Diwali, Dussehra, Eid) for 2026-2027 only — extend it (or verify the `holidays` package's categorized-India support has improved) before those years pass.
+- The festival/event list has hand-entered lunar-calendar dates (Diwali, Dussehra, Eid) for 2026-2027 only. The live copy is the S3 file (`EVENTS_S3_KEY`, default `config/festivals.yaml` in the image bucket); `prompts/festivals_static.yaml` is the bundled backup in the same format. Extend both before those years pass.
 - No automated tests exist yet. If you add one, put backend tests under `backend/tests/`, everything else mirrors the module it covers (e.g. `tools/tests/test_festival_tool.py`).
 - `agents/orchestrator.py` and the platform copy agents haven't been exercised against real LLM calls yet (only import/boot-tested) — first real `/generate` run is worth watching closely for prompt/parsing issues.

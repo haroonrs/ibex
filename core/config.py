@@ -58,6 +58,13 @@ class Settings:
         self.aws_region = os.getenv("AWS_REGION", "us-east-2")
         self.aws_bucket_name = os.getenv("AWS_BUCKET_NAME", "")
         self.business_id = os.getenv("BUSINESS_ID", "default-business")
+        # The editable festival/holiday/event list (tools/festival_tool.py):
+        # a YAML file in S3 that can be edited without a code change. Bucket
+        # defaults to AWS_BUCKET_NAME; set EVENTS_S3_KEY empty to use only
+        # the copy bundled in prompts/festivals_static.yaml.
+        self.events_s3_bucket = os.getenv("EVENTS_S3_BUCKET", "") or self.aws_bucket_name
+        self.events_s3_key = os.getenv("EVENTS_S3_KEY", "config/festivals.yaml")
+        self.events_refresh_minutes = _int("EVENTS_REFRESH_MINUTES", 15)
         self.app_secrets_name = f"ad-generator/{self.business_id}/app-secrets"
 
         # ---- Brand assets (this deployment's own real logo/CEO photo —

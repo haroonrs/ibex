@@ -66,9 +66,9 @@ Leave all of these blank to keep the original behavior (Clearbit-researched logo
 
 ## Festival/holiday-aware event selection
 
-`tools/festival_tool.py` checks whether *today or tomorrow* is a major India or US festival/national holiday (Diwali, Dussehra, Holi, Eid al-Fitr, Eid al-Adha, Republic Day, Independence Day; Thanksgiving, Christmas, July 4th, Labor Day, Presidents Day, ...) using the `holidays` package, with `prompts/festivals_static.yaml` as a fallback table. A match always wins over trending sports/finance/policy news — see `skills/event_selection_skill.py`.
+`tools/festival_tool.py` checks whether *today or tomorrow* is a major India or US festival/national holiday (Diwali, Dussehra, Holi, Eid al-Fitr, Eid al-Adha, Republic Day, Independence Day; Thanksgiving, Christmas, July 4th, Labor Day, Presidents Day, ...) from an editable event list kept in S3 (`config/festivals.yaml` in the image bucket by default; `EVENTS_S3_BUCKET` / `EVENTS_S3_KEY`), re-read every `EVENTS_REFRESH_MINUTES` (15), then the `holidays` package for anything the list doesn't name. Edit the S3 file to add next year's dates or new events — no code change or redeploy. If S3 can't be read or the file has a mistake (bad date, missing name), the copy bundled with the code, `prompts/festivals_static.yaml` (same format), is used and the reason is logged. A match always wins over trending sports/finance/policy news — see `skills/event_selection_skill.py`.
 
-**Caveat:** Eid al-Fitr and Eid al-Adha follow the lunar Hijri calendar, so their Gregorian dates shift every year. Both the `holidays` package and `festivals_static.yaml` need periodic review to stay accurate — don't trust either blindly more than a couple of years out.
+**Caveat:** Eid al-Fitr and Eid al-Adha follow the lunar Hijri calendar, so their Gregorian dates shift every year. Both the `holidays` package and the event list need periodic review to stay accurate — don't trust either blindly more than a couple of years out.
 
 ## Setup
 
@@ -190,4 +190,4 @@ Built and smoke-tested with `uv` (Python 3.12, `uv venv` + `uv pip install`): ev
 
 ## Known gaps / next steps
 
-- `prompts/festivals_static.yaml`'s lunar-calendar dates only cover 2026-2027 — extend before those years pass.
+- The event list's lunar-calendar dates only cover 2026-2027 — extend the S3 file (and ideally the bundled `prompts/festivals_static.yaml` backup) before those years pass.

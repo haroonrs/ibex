@@ -1,6 +1,11 @@
-# Fallback festival/holiday table, only consulted by tools/festival_tool.py
-# when the installed `holidays` package doesn't expose India's categorized
-# Hindu/Islamic festivals. Keyed by ISO date (YYYY-MM-DD).
+# Festival/holiday/event list for tools/festival_tool.py. The live copy is
+# the S3 file at EVENTS_S3_BUCKET/EVENTS_S3_KEY (default
+# config/festivals.yaml in the image bucket): edit that one to add next
+# year's dates or new events, no code change needed (picked up within
+# EVENTS_REFRESH_MINUTES). This bundled copy is the backup used when S3
+# can't be read or the S3 file has a mistake. Keyed by ISO date
+# (YYYY-MM-DD); each date lists one or more {country, name} events.
+# An event on this list wins over the `holidays` package.
 #
 # IMPORTANT — keep this updated:
 #   - Diwali, Dussehra/Vijayadashami, Holi, Eid al-Fitr, Eid al-Adha follow
@@ -11,9 +16,8 @@
 #     July 4th / Christmas / New Year's Day for the US, are fixed and don't
 #     need updates.
 #   - US holidays that fall on a fixed weekday (Thanksgiving, Labor Day,
-#     Presidents Day, Memorial Day, MLK Day) are already covered accurately
-#     by the `holidays` package's US calendar and are only duplicated here
-#     as a safety net.
+#     Presidents Day, Memorial Day, MLK Day) are also covered by the
+#     `holidays` package's US calendar; listing them here is a safety net.
 
 "2026-01-01": [{country: "US", name: "New Year's Day"}]
 "2026-01-19": [{country: "US", name: "Martin Luther King Jr. Day"}]
