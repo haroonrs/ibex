@@ -80,6 +80,16 @@ class Settings(BaseSettings):
     # Both public services require an identifying User-Agent.
     OSM_USER_AGENT: str = "AGFinTax-LeadFinder/1.0 (+https://agfintax.com)"
 
+    # --- Yellow Pages proxy (tools/yellow_pages.py) ----------------------------
+    # Yellow Pages sits behind Cloudflare, which refuses requests from cloud
+    # provider IP addresses such as AWS (HTTP 403). A US residential proxy URL,
+    # e.g. http://user:password@host:port, sends only the Yellow Pages search
+    # requests through it. Empty means connect directly (fine on a laptop).
+    YELLOW_PAGES_PROXY_URL: Optional[str] = None
+    # Tries per page when a proxy is set: a rotating proxy usually gives a
+    # fresh address on each try, so one blocked address isn't the end.
+    YELLOW_PAGES_PROXY_ATTEMPTS: int = 3
+
     # --- Lead extraction ---------------------------------------------------------
     # "ai": one model call per batch turns evidence into leads (checks the
     # specialty, finds decision makers, writes notes); falls back to "rules"

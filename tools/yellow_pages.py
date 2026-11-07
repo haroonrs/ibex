@@ -71,21 +71,37 @@ def search_yellow_pages(
     from curl_cffi import requests as browser_requests
 
     settings = get_settings()
+    proxy = (settings.YELLOW_PAGES_PROXY_URL or "").strip()
+    proxies = {"http": proxy, "https": proxy} if proxy else None
+    attempts = max(1, settings.YELLOW_PAGES_PROXY_ATTEMPTS) if proxy else 1
+    via = " via proxy" if proxy else ""
+    response = None
     with _slots:
         count_call("directory_pages")
-        try:
-            response = browser_requests.get(
-                f"{BASE_URL}/search",
-                params={"search_terms": category, "geo_location_terms": location, "page": page},
-                impersonate="chrome",
-                timeout=settings.SCRAPER_REQUEST_TIMEOUT_SECONDS * 2,
-            )
-        except Exception as exc:
-            return [], f"Yellow Pages request failed: {exc}"
+        for attempt in range(1, attempts + 1):
+            try:
+                response = browser_requests.get(
+                    f"{BASE_URL}/search",
+                    params={"search_terms": category, "geo_location_terms": location, "page": page},
+                    impersonate="chrome",
+                    timeout=settings.SCRAPER_REQUEST_TIMEOUT_SECONDS * 2,
+                    proxies=proxies,
+                )
+            except Exception as exc:
+                # Never let the proxy's credentials reach the logs.
+                message = str(exc).replace(proxy, "<proxy>") if proxy else str(exc)
+                if attempt == attempts:
+                    return [], f"Yellow Pages request failed{via}: {message}"
+                continue
+            if response.status_code in (403, 429) and attempt < attempts:
+                continue  # a rotating proxy usually answers the next try from a new address
+            break
     if response.status_code == 404:
         return [], None  # past the last page
+    if response.status_code == 407:
+        return [], "Yellow Pages proxy rejected the credentials (HTTP 407)"
     if response.status_code != 200:
-        return [], f"Yellow Pages returned HTTP {response.status_code}"
+        return [], f"Yellow Pages returned HTTP {response.status_code}{via}"
     businesses = parse_results(response.text)
     logger.info("[Yellow Pages] %r in %r page %d: %d businesses", category, location, page, len(businesses))
     return businesses, None
