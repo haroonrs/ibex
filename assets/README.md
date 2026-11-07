@@ -28,3 +28,8 @@ white background) and set its `needs_original` to `false` in
 Roboto (Black, Bold, Bold Italic, Medium, Regular), Apache License 2.0. Bundled
 so flyers render the same locally and in the slim Docker image, which has no
 system fonts.
+
+`NotoColorEmoji.ttf` (Google Noto Color Emoji, SIL Open Font License,
+`OFL-NotoColorEmoji.txt`) draws emoji in flyer text, which Roboto lacks.
+Multi-part emoji (skin tones, family groups, flags) are drawn as their first
+emoji only, since Pillow here has no text-shaping library (raqm).

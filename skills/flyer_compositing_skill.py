@@ -44,6 +44,18 @@ _FONT_FILES = {
     "regular": "Roboto-Regular.ttf",
 }
 
+# Roboto has no emoji, so emoji are drawn from Noto Color Emoji (bundled,
+# SIL Open Font License). It is a bitmap font that only renders at 109px;
+# each emoji is drawn there once and scaled to the text size. Pillow here
+# has no text-shaping library (raqm), so multi-part emoji (skin tones,
+# ZWJ families, flags) are drawn as their first emoji only.
+_EMOJI_FONT_FILE = "NotoColorEmoji.ttf"
+_EMOJI_BASE = "[\u2600-\u27BF\u2B05-\u2B55\u2934\u2935\u3030\u303D\u3297\u3299\U0001F000-\U0001FAFF]"
+_EMOJI_PART = "[\uFE0F\u20E3\U0001F3FB-\U0001F3FF\U000E0020-\U000E007F]"
+_EMOJI_RE = re.compile(
+    f"[\U0001F1E6-\U0001F1FF]{{2}}|{_EMOJI_BASE}{_EMOJI_PART}*(?:\u200d{_EMOJI_BASE}{_EMOJI_PART}*)*"
+)
+
 
 @lru_cache(maxsize=None)
 def _font(weight, size):
@@ -59,8 +71,84 @@ def _rgb(name):
 # Text helpers
 # ---------------------------------------------------------------------------
 
+@lru_cache(maxsize=1)
+def _emoji_font():
+    return ImageFont.truetype(os.path.join(FONT_DIR, _EMOJI_FONT_FILE), 109)
+
+
+def _runs(text):
+    """Splits text into (is_emoji, piece) runs."""
+    runs, pos = [], 0
+    for m in _EMOJI_RE.finditer(text):
+        if m.start() > pos:
+            runs.append((False, text[pos:m.start()]))
+        runs.append((True, m.group()))
+        pos = m.end()
+    if pos < len(text):
+        runs.append((False, text[pos:]))
+    return runs
+
+
+def strip_emoji(text):
+    """Text without emoji (for outlined watermarks, where a color emoji
+    doesn't fit), with doubled spaces collapsed."""
+    return " ".join(_EMOJI_RE.sub(" ", text).split())
+
+
+@lru_cache(maxsize=256)
+def _emoji_image(cluster, height):
+    """One emoji as RGBA, `height` px tall. Regional-indicator pairs (flags)
+    can't be composed without raqm and are skipped (None)."""
+    base = cluster[0]
+    if "\U0001F1E6" <= base <= "\U0001F1FF":
+        return None
+    canvas = Image.new("RGBA", (160, 160))
+    ImageDraw.Draw(canvas).text((0, 0), base, font=_emoji_font(), embedded_color=True)
+    box = canvas.getbbox()
+    if not box:
+        return None
+    glyph = canvas.crop(box)
+    return glyph.resize((max(1, round(glyph.width * height / glyph.height)), height), Image.LANCZOS)
+
+
+def _emoji_height(font):
+    return max(8, int(font.size * 0.9))
+
+
 def _width(draw, text, font):
-    return draw.textlength(text, font=font)
+    """Rendered width, counting emoji at their drawn size."""
+    width = 0
+    for is_emoji, piece in _runs(text):
+        if is_emoji:
+            image = _emoji_image(piece, _emoji_height(font))
+            width += image.width + font.size * 0.08 if image else 0
+        else:
+            width += draw.textlength(piece, font=font)
+    return width
+
+
+def _draw_text(draw, xy, text, font, fill, anchor="ls"):
+    """draw.text for a baseline anchor (ls / ms / rs) that also draws color
+    emoji. Plain text goes straight to draw.text."""
+    if not _EMOJI_RE.search(text):
+        draw.text(xy, text, font=font, fill=fill, anchor=anchor)
+        return
+    x, baseline = xy
+    total = _width(draw, text, font)
+    x -= {"l": 0, "m": total / 2, "r": total}[anchor[0]]
+    height = _emoji_height(font)
+    canvas = draw._image  # the image this ImageDraw draws on
+    for is_emoji, piece in _runs(text):
+        if not is_emoji:
+            draw.text((x, baseline), piece, font=font, fill=fill, anchor="ls")
+            x += draw.textlength(piece, font=font)
+            continue
+        image = _emoji_image(piece, height)
+        if image:
+            gap = font.size * 0.04
+            top = int(baseline + font.size * 0.12 - height)
+            canvas.paste(image, (int(x + gap), top), image)
+            x += image.width + gap * 2
 
 
 def _cap_height(font):
@@ -123,7 +211,7 @@ def _text_line(draw, x, top, text, font, fill, align="center"):
     left or right edge depending on align. Returns the line's cap height."""
     cap = _cap_height(font)
     anchor = {"center": "ms", "left": "ls", "right": "rs"}[align]
-    draw.text((x, top + cap), text, font=font, fill=fill, anchor=anchor)
+    _draw_text(draw, (x, top + cap), text, font, fill, anchor)
     return cap
 
 
@@ -136,7 +224,7 @@ def _boxed_line(draw, right_or_center, top, text, font, fill, box_fill, align="c
     h = cap + pad_y * 2
     left = right_or_center - w / 2 if align == "center" else right_or_center - w
     draw.rounded_rectangle([left, top, left + w, top + h], radius=int(font.size * 0.12), fill=box_fill)
-    draw.text((left + pad_x, top + pad_y + cap), text, font=font, fill=fill, anchor="ls")
+    _draw_text(draw, (left + pad_x, top + pad_y + cap), text, font, fill)
     return left, top + h
 
 
@@ -233,7 +321,7 @@ def _footer(canvas, spec, values):
         ic = icon.resize((icon_size, icon_size), Image.LANCZOS)
         canvas.paste(ic, (int(x), int(cy - icon_size / 2)), ic)
         cap = _cap_height(font)
-        draw.text((x + icon_size + 12, cy + cap / 2), text, font=font, fill=(255, 255, 255), anchor="ls")
+        _draw_text(draw, (x + icon_size + 12, cy + cap / 2), text, font, (255, 255, 255))
 
 
 def _artwork(canvas, box, artwork, sample):
@@ -308,7 +396,7 @@ def watermark_phrase(template_name, values):
             text = f"{d.strftime('%b')} {d.day} · FREE LIVE WEBINAR"
         except ValueError:
             text = "FREE LIVE WEBINAR"
-    return (text or "AG FINTAX").upper()
+    return strip_emoji(text or "AG FINTAX").upper()
 
 
 def _watermark_pattern(canvas, text, top, bottom):
@@ -393,7 +481,7 @@ def _datetime_row(canvas, top, values, sample):
         icon = load_asset(icon_key).resize((icon_size, icon_size), Image.LANCZOS)
         canvas.paste(icon, (int(x), int(top)), icon)
         x += icon_size + gap
-        draw.text((x, baseline), parts[0], font=font, fill=color, anchor="ls")
+        _draw_text(draw, (x, baseline), parts[0], font, color)
         x += _width(draw, parts[0], font)
         if parts[1]:
             draw.text((x + 1, baseline - cap * 0.45), parts[1], font=small, fill=color, anchor="ls")
@@ -497,7 +585,7 @@ def _service_after_artwork(canvas, layout, box, sample):
         x = margin + i * col_w + (col_w - total) / 2
         icon = load_asset(icon_key).resize((icon_size, icon_size), Image.LANCZOS)
         canvas.paste(icon, (int(x), int(cy - icon_size / 2)), icon)
-        draw.text((x + icon_size + 14, cy + _cap_height(font) / 2), text, font=font, fill=_rgb("ink"), anchor="ls")
+        _draw_text(draw, (x + icon_size + 14, cy + _cap_height(font) / 2), text, font, _rgb("ink"))
 
 
 def _webinar(canvas, layout, values, artwork, sample, scale):

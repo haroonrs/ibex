@@ -64,16 +64,33 @@ def public_config():
     }
 
 
+_SENTENCE_END = re.compile(r"[.!?…](?=\s|$)|\n")
+
+
+def shorten(value, limit):
+    """Caps value at limit characters without stopping mid-sentence: keeps
+    the whole sentences (or lines) that fit, else whole words."""
+    if len(value) <= limit:
+        return value
+    head = value[: limit + 1]
+    ends = [m.end() for m in _SENTENCE_END.finditer(head) if m.end() <= limit]
+    if ends and ends[-1] >= limit * 0.3:
+        return head[: ends[-1]].strip()
+    space = head.rfind(" ")
+    return (head[:space] if space > limit * 0.5 else value[:limit]).strip()
+
+
 def normalize_fields(name, raw):
     """Template field values with defaults applied, trimmed, and capped at
-    each field's max length. Unknown keys are dropped."""
+    each field's max length (at a sentence or word end, never mid-word).
+    Unknown keys are dropped."""
     values = {}
     for field in get_template(name)["fields"]:
         value = str((raw or {}).get(field["key"]) or "").strip()
         if not value and field.get("default"):
             value = field["default"]
         if field.get("max"):
-            value = value[: field["max"]]
+            value = shorten(value, field["max"])
         values[field["key"]] = value
     return values
 
