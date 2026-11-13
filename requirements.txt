@@ -15,3 +15,4 @@ beautifulsoup4
 scrapling[fetchers]
 crawl4ai
 playwright
+duckdb>=2.0,<3

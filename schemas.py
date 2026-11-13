@@ -127,7 +127,7 @@ class DiscoveryOptions(BaseModel):
     # Provider names intentionally remain open-ended. Each provider adapter emits
     # the same Candidate contract before normalization into LeadSource.
     providers: List[str] = Field(
-        default_factory=lambda: ["yellow_pages", "openstreetmap", "web_search", "chambers"],
+        default_factory=lambda: ["yellow_pages", "overture", "openstreetmap", "web_search", "chambers"],
         min_length=1,
     )
     oversampling_factor: int = Field(default=3, ge=1, le=10)

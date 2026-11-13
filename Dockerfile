@@ -12,6 +12,10 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 # Chromium + OS deps for the Playwright/Crawl4AI scraping tiers.
 RUN playwright install --with-deps chromium
 
+# DuckDB's S3 reader (Overture Maps discovery), installed now so a running task
+# never has to download it.
+RUN python -c "import duckdb; duckdb.connect().execute('INSTALL httpfs')"
+
 # Backend runtime only. The Streamlit UI, tests, local files and Git metadata
 # are intentionally absent from this image.
 COPY backend /app/backend

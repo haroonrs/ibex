@@ -18,6 +18,7 @@ from config.settings import get_settings
 from schemas import CampaignTarget, DiscoveryMetrics, DiscoveryOptions, LeadSource
 from tools.google_places import LIMIT_REACHED, Rectangle, grid_cells, search_google_places
 from tools.openstreetmap import place_bounds, search_openstreetmap
+from tools.overture_places import search_overture
 from tools.search_chain import search as web_search_results
 from tools.yellow_pages import PAGE_SIZE as YELLOW_PAGES_PAGE_SIZE, search_yellow_pages
 from usage import count_call, submit_in_context
@@ -84,11 +85,11 @@ ProgressCallback = Callable[[dict[str, Any]], None]
 
 # Directory sites: a business's page there is not its own website.
 DIRECTORY_HOSTS = (
-    "yellowpages.com", "sulekha.com", "openstreetmap.org", "google.com",
+    "yellowpages.com", "sulekha.com", "openstreetmap.org", "overturemaps.org", "google.com",
     # Pages Yellow Pages hosts for listed businesses.
     "localsearch.com", "placeweb.site", "yp.com",
 )
-DIRECTORY_PROVIDERS = {"yellow_pages", "openstreetmap", "sulekha", "chambers", "google_places"}
+DIRECTORY_PROVIDERS = {"yellow_pages", "openstreetmap", "overture", "sulekha", "chambers", "google_places"}
 
 # Sites whose pages describe many businesses (reviews, delivery, listicles,
 # news): a result there is never one business's own page.
@@ -214,6 +215,36 @@ def _openstreetmap_fetch(
             email=item["email"],
             business_types=item["types"],
             evidence_urls=[u for u in (item["osm_url"], item["website"]) if u],
+            structured=True,
+        )
+        for item in businesses
+    ]
+    return candidates, None, None
+
+
+def _overture_fetch(
+    query: DiscoveryQuery,
+    cursor: PageCursor,
+    page_size: int,
+) -> tuple[list[Candidate], PageCursor, Optional[str]]:
+    """Businesses from Overture Maps places (open data, free, worldwide), one
+    page: the city's businesses for the industry that have a phone, website or
+    email and aren't closed."""
+    businesses, error = search_overture(query.category, query.place, query.country)
+    if error:
+        return [], None, error
+    candidates = [
+        Candidate(
+            provider=query.provider,
+            name=item["name"],
+            url=item["website"] or item["map_url"],
+            category=query.category,
+            city=query.location,
+            address=item["address"],
+            phone=item["phone"],
+            email=item["email"],
+            business_types=item["types"],
+            evidence_urls=[u for u in (item["website"], item["map_url"]) if u],
             structured=True,
         )
         for item in businesses
@@ -488,6 +519,7 @@ def discover_sources_v2(
     )
     fetchers = provider_fetchers or {
         "yellow_pages": _yellow_pages_fetch,
+        "overture": _overture_fetch,
         "openstreetmap": _openstreetmap_fetch,
         "google_places": _google_places_fetch,
         "web_search": _web_search_fetch,

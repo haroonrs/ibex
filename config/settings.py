@@ -80,6 +80,17 @@ class Settings(BaseSettings):
     # Both public services require an identifying User-Agent.
     OSM_USER_AGENT: str = "AGFinTax-LeadFinder/1.0 (+https://agfintax.com)"
 
+    # --- Overture Maps discovery (tools/overture_places.py) --------------------
+    # Free open dataset read straight from the public S3 bucket with DuckDB.
+    # Empty release = the newest one. A path (glob of parquet files) overrides
+    # the bucket, for a local copy or tests.
+    OVERTURE_RELEASE: str = ""
+    OVERTURE_PLACES_PATH: str = ""
+    # Records the dataset itself rates below this are dropped.
+    OVERTURE_MIN_CONFIDENCE: float = 0.7
+    # An area wider than this many degrees (a state) isn't searched.
+    OVERTURE_MAX_SPAN_DEGREES: float = 1.0
+
     # --- Yellow Pages proxy (tools/yellow_pages.py) ----------------------------
     # Yellow Pages sits behind Cloudflare, which refuses requests from cloud
     # provider IP addresses such as AWS (HTTP 403). A US residential proxy URL,
