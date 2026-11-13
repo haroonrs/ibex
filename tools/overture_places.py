@@ -165,6 +165,7 @@ def _connect(path: str):
     con = duckdb.connect()
     con.execute("SET memory_limit='512MB'")
     con.execute("SET threads=2")
+    con.execute("SET enable_progress_bar=false")  # it would print into the service logs
     if path.startswith("s3://"):
         try:
             con.execute("LOAD httpfs")
