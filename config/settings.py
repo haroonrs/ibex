@@ -91,6 +91,16 @@ class Settings(BaseSettings):
     # An area wider than this many degrees (a state) isn't searched.
     OVERTURE_MAX_SPAN_DEGREES: float = 1.0
 
+    # --- Foursquare OS Places discovery (tools/foursquare_places.py) -----------
+    # Free open data read through Foursquare's Iceberg catalog; needs a free access
+    # token from the Foursquare Places Portal. No token = the source is skipped.
+    FOURSQUARE_PLACES_TOKEN: Optional[str] = None
+    FOURSQUARE_CATALOG_URL: str = "https://catalog.h3-hub.foursquare.com/iceberg"
+    # Places not refreshed by Foursquare for this many days are dropped (0 = keep all).
+    FOURSQUARE_MAX_AGE_DAYS: int = 1095
+    # A city's places are read once (about 45 s) and reused for this long.
+    FOURSQUARE_CACHE_SECONDS: int = 3600
+
     # --- Yellow Pages proxy (tools/yellow_pages.py) ----------------------------
     # Yellow Pages sits behind Cloudflare, which refuses requests from cloud
     # provider IP addresses such as AWS (HTTP 403). A US residential proxy URL,
