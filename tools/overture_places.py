@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from typing import Any, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -98,6 +99,10 @@ FOREIGN_EMAIL = re.compile(r"\.(?!us$)[a-z]{2}$")
 EXPLORER_URL = "https://explore.overturemaps.org/#17/{lat:.5f}/{lon:.5f}"
 
 _release_cache: tuple[float, str] | None = None
+# Discovery runs several searches at once, but each DuckDB query holds memory and
+# the task is small, so only a couple read Overture at the same time.
+MAX_CONCURRENT_QUERIES = 2
+_query_slots = threading.BoundedSemaphore(MAX_CONCURRENT_QUERIES)
 
 
 def category_filter(category: str) -> tuple[list[str], Optional[str]]:
@@ -158,7 +163,7 @@ def _connect(path: str):
     import duckdb
 
     con = duckdb.connect()
-    con.execute("SET memory_limit='768MB'")
+    con.execute("SET memory_limit='512MB'")
     con.execute("SET threads=2")
     if path.startswith("s3://"):
         try:
@@ -255,11 +260,12 @@ def search_overture(
     """
     path = places_path()
     try:
-        con = _connect(path)
-        try:
-            rows = con.execute(sql, [path, *params]).fetchall()
-        finally:
-            con.close()
+        with _query_slots:
+            con = _connect(path)
+            try:
+                rows = con.execute(sql, [path, *params]).fetchall()
+            finally:
+                con.close()
     except Exception as exc:  # DuckDB, network or schema problems must not fail the run
         return [], f"Overture query failed: {str(exc)[:200]}"
 
