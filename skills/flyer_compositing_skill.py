@@ -6,6 +6,9 @@ contact strip, headline text, dates/times and QR codes — is composed by
 PIL from flyer_templates.json and assets/flyers/, so it can never be
 misspelled, invented or redrawn by the model.
 
+Generic is the exception: a blank canvas (layout.blank) whose generated
+image fills the whole flyer, with no logo, text, watermark or footer.
+
 compose_flyer() is used twice per generation: first without artwork to
 measure the artwork slot (its size depends on how many lines the headline
 needs), then with the generated artwork for the final image. With
@@ -497,27 +500,27 @@ def _datetime_row(canvas, top, values, sample):
 # Templates
 # ---------------------------------------------------------------------------
 
-def _generic(canvas, layout, values, artwork, sample, scale):
+def _blank(canvas, artwork, sample):
+    """Generic: no logo, text, watermark or footer — the generated image
+    covers the whole canvas. Without artwork, a placeholder for the sample."""
+    W, H = canvas.size
+    if artwork is not None:
+        canvas.paste(_cover(artwork, W, H), (0, 0))
+        return
     draw = ImageDraw.Draw(canvas)
-    W = canvas.size[0]
-    _logo(canvas, layout["logo"])
-    if layout.get("speaker_photo"):
-        _paste(canvas, load_asset("speaker_photo"), layout["speaker_photo"], "right", "top")
-    x0, top, x1, _ = layout["headline"]
-    topic = " ".join(values.get("topic", "").split()) or ("Your topic" if sample else "")
-    font, lines = _fit(draw, topic, "black", x1 - x0, 3, int(92 * scale), 44)
-    line_h = int(font.size * 1.18)
-    y = top
-    for i, line in enumerate(lines):
-        highlight = len(lines) > 1 and i == len(lines) - 1
-        if highlight:
-            _, bottom = _boxed_line(draw, W / 2, y, line, font, (255, 255, 255), _rgb("orange"),
-                                    pad_y=int(font.size * 0.2))
-            y = bottom
-        else:
-            _text_line(draw, W / 2, y, line, font, _rgb("navy"))
-            y += line_h
-    return _artwork_box(layout, y + 34, W)
+    draw.rectangle([0, 0, W, H], fill=(236, 240, 245))
+    _dashed_rect(draw, [28, 28, W - 28, H - 28], (178, 188, 204))
+    if not sample:
+        return
+    cx, cy = W / 2, H / 2 - 40
+    gw, gh = 150, 112
+    gray = (160, 170, 186)
+    draw.rounded_rectangle([cx - gw / 2, cy - gh / 2, cx + gw / 2, cy + gh / 2], radius=14, fill=gray)
+    draw.polygon([(cx - 56, cy + 40), (cx - 10, cy - 12), (cx + 28, cy + 40)], fill=(236, 240, 245))
+    draw.polygon([(cx + 4, cy + 40), (cx + 32, cy + 6), (cx + 60, cy + 40)], fill=(236, 240, 245))
+    draw.ellipse([cx + 22, cy - 40, cx + 46, cy - 16], fill=(236, 240, 245))
+    _text_line(draw, cx, cy + gh / 2 + 34, "Your image fills the whole canvas", _font("medium", 34), (110, 120, 140))
+    _text_line(draw, cx, cy + gh / 2 + 84, "No logo, text or footer", _font("regular", 28), (130, 138, 155))
 
 
 def _service(canvas, layout, values, artwork, sample, scale):
@@ -684,7 +687,7 @@ def _webinar_after_artwork(canvas, layout, values, sample):
             y += 8
 
 
-_TOP = {"generic": _generic, "service": _service, "webinar": _webinar}
+_TOP = {"service": _service, "webinar": _webinar}
 
 
 def compose_flyer(template_name, values, artwork=None, sample=False):
@@ -695,6 +698,10 @@ def compose_flyer(template_name, values, artwork=None, sample=False):
     template = get_template(template_name)
     layout = template["layout"]
     W, H = cfg["canvas"]["width"], cfg["canvas"]["height"]
+    if layout.get("blank"):
+        canvas = Image.new("RGB", (W, H), cfg["canvas"]["background"])
+        _blank(canvas, artwork, sample)
+        return canvas, [0, 0, W, H]
     for scale in (1.0, 0.92, 0.84, 0.76, 0.68):
         canvas = Image.new("RGB", (W, H), cfg["canvas"]["background"])
         _rings(canvas, layout.get("rings", []))
@@ -718,19 +725,18 @@ def compose_flyer(template_name, values, artwork=None, sample=False):
 # ---------------------------------------------------------------------------
 
 def _campaign_context(template_name, campaign):
-    """Generic keeps the existing campaign flow (company research, event,
-    ad copy). Service and Webinar are driven by the entered topic alone, so
-    the automatic event/category pick doesn't steer them."""
+    """Generic keeps the existing campaign flow (what the company does,
+    event, ad copy) but no brand settings (name, tone, colors), since its
+    image is a blank canvas. Service and Webinar are driven by the entered
+    topic alone, so the automatic event/category pick doesn't steer them."""
     if template_name != "generic":
         return "AG FinTax, a financial and tax services firm (background only; the topic decides the image)."
     details = campaign.get("company_details") or {}
     from skills.event_selection_skill import GENERIC_EVENT_FALLBACK
     event = (campaign.get("event_context") or "").strip()
     parts = [
-        f"Company: {campaign.get('company_name') or 'AG FinTax'}",
-        f"What they do: {details.get('what_they_do', '')}",
+        f"What the business does: {details.get('what_they_do', '')}",
         f"Services: {details.get('services', '')}",
-        f"Brand tone: {details.get('brand_tone', 'professional')}",
         f"Event: {event if event and event != GENERIC_EVENT_FALLBACK else '(none)'}",
         f"Ad copy: {(campaign.get('instagram_copy') or '')[:400]}",
     ]
@@ -738,26 +744,50 @@ def _campaign_context(template_name, campaign):
 
 
 def build_artwork_prompt(template_name, values, campaign, aspect, config):
-    """The image-model prompt for the middle artwork, written by the
-    high-tier text model (prompts/flyer_artwork_prompt.yaml) with a plain
-    template fallback, always ending with NO_TEXT_RULE."""
-    from core.agno_models import build_agno_agent
-    from core.model_router import generate_text
-
+    """The image-model prompt. Service / Webinar: the middle artwork,
+    written by the high-tier text model (prompts/flyer_artwork_prompt.yaml)
+    with a plain template fallback, always ending with the white-background
+    and no-text rules. Generic (blank canvas): the user's custom image
+    prompt exactly as typed, else a picture-only prompt for the whole
+    image (prompts/generic_image_prompt.yaml) ending with NO_TEXT_RULE."""
     template = get_template(template_name)
+    if template["layout"].get("blank"):
+        custom = values.get("image_prompt", "").strip()
+        if custom:
+            return custom
+        return _write_prompt(
+            "generic_image_prompt",
+            {"template_instructions": template["artwork_instructions"], "topic": values.get("topic", ""),
+             "campaign_context": _campaign_context(template_name, campaign or {}), "aspect": f"{aspect:.2f}:1"},
+            fallback=f"{template['artwork_instructions']} Illustrate: {values.get('topic', '')}. Bright, high-quality "
+                     "commercial photography, portrait composition, main subject centered.",
+            rules=[NO_TEXT_RULE], config=config,
+        )
+
     supporting = values.get("message") or values.get("description") or ""
     extra = values.get("instructions", "")
     topic = values.get("topic", "")
-    system_prompt, user_prompt = render(
+    return _write_prompt(
         "flyer_artwork_prompt",
-        template_label=template["label"],
-        template_instructions=template["artwork_instructions"],
-        topic=topic,
-        supporting=" ".join(supporting.split()) or "(none)",
-        extra_instructions=extra or "(none)",
-        campaign_context=_campaign_context(template_name, campaign or {}),
-        aspect=f"{aspect:.2f}:1",
+        {"template_label": template["label"], "template_instructions": template["artwork_instructions"],
+         "topic": topic, "supporting": " ".join(supporting.split()) or "(none)",
+         "extra_instructions": extra or "(none)", "campaign_context": _campaign_context(template_name, campaign or {}),
+         "aspect": f"{aspect:.2f}:1"},
+        fallback=f"{template['artwork_instructions']} Illustrate: {topic}. {supporting} {extra} "
+                 "Bright, clean, professional commercial photography on a light background with navy and orange "
+                 "accents, wide landscape composition, main subject centered.",
+        rules=[WHITE_BACKGROUND_RULE, NO_TEXT_RULE], config=config,
     )
+
+
+def _write_prompt(prompt_name, prompt_values, fallback, rules, config):
+    """Asks the high-tier text model to write an image prompt from
+    prompts/<prompt_name>.yaml (fallback text if it fails), then appends the
+    fixed rules and image_config.json's prefix/suffix."""
+    from core.agno_models import build_agno_agent
+    from core.model_router import generate_text
+
+    system_prompt, user_prompt = render(prompt_name, **prompt_values)
     prompt = ""
     try:
         try:
@@ -773,11 +803,6 @@ def build_artwork_prompt(template_name, values, campaign, aspect, config):
     except Exception as e:
         print(f"[flyer] artwork prompt writer failed ({e}) — using template fallback")
     if not prompt:
-        prompt = (
-            f"{template['artwork_instructions']} Illustrate: {topic}. {supporting} {extra} "
-            "Bright, clean, professional commercial photography on a light background with navy and orange "
-            "accents, wide landscape composition, main subject centered."
-        )
-    parts = [config.get("prompt_prefix", "").strip(), prompt, WHITE_BACKGROUND_RULE, NO_TEXT_RULE,
-             config.get("prompt_suffix", "").strip()]
+        prompt = fallback
+    parts = [config.get("prompt_prefix", "").strip(), prompt, *rules, config.get("prompt_suffix", "").strip()]
     return " ".join(p for p in parts if p)

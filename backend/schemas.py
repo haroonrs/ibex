@@ -39,10 +39,13 @@ class FlyerRequest(BaseModel):
     webinar (flyer_templates.json); fields are that template's inputs.
     campaign is the generated campaign's context (company_name,
     instagram_copy, image_headline, event_context, company_details), used
-    only by the Generic template's artwork prompt."""
+    only by the Generic template's artwork prompt. image_model is the
+    OpenAI image model picked in Ad Studio (GET /image-models); empty uses
+    the active provider chain."""
     template: str = "generic"
     fields: dict = {}
     campaign: dict = {}
+    image_model: str = ""
 
 
 class SwitchProviderRequest(BaseModel):

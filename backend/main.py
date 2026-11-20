@@ -28,7 +28,7 @@ from core.image_models import get_providers, load_config
 from core.model_router import AllProvidersExhaustedError, call_counter
 from tools.facebook_ads_tool import FacebookAdsError
 from tools.facebook_tool import refresh_facebook_token
-from tools.image_provider_tools import ProviderFailedError
+from tools.image_provider_tools import ProviderFailedError, list_openai_image_models
 from tools.linkedin_ads_tool import LinkedInAdsError
 from tools.linkedin_tool import check_linkedin_token_expiry
 
@@ -234,14 +234,19 @@ def flyer_sample(req: FlyerRequest):
 @app.post("/generate-flyer")
 def generate_flyer(req: FlyerRequest):
     try:
-        result = flyer_agent.generate_flyer(req.template, req.fields, req.campaign, static_dir=_STATIC_DIR)
+        model = req.image_model.strip()
+        if model and model not in {m["id"] for m in _image_models()["models"]}:
+            return JSONResponse({"success": False, "error": f"Image model {model!r} is not available. Pick another one."},
+                                status_code=400)
+        result = flyer_agent.generate_flyer(req.template, req.fields, req.campaign, static_dir=_STATIC_DIR,
+                                            image_model=model or None)
         url = "/static/" + os.path.basename(result["path"])
         return {
             "success": True,
             "template": req.template,
             "image_url": url,
             "clean_image_url": url,
-            "provider": load_config().get("active_provider", "openai_image"),
+            "provider": result["provider"],
             "prompt": result["prompt"],
             "inputs": result["inputs"],
         }
@@ -258,6 +263,31 @@ def generate_flyer(req: FlyerRequest):
         })
     except Exception as e:
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+
+def _image_models():
+    """OpenAI's current image models (tools/image_provider_tools), or, if
+    OpenAI can't be reached, the configured ones marked live=False."""
+    try:
+        models = list_openai_image_models()
+        live, error = True, ""
+    except Exception as e:
+        print(f"[image-models] could not list OpenAI models: {e}")
+        configured = [settings.openai_image_model, settings.openai_fallback_image_model,
+                      settings.openai_last_resort_image_model]
+        models = [{"id": m, "created": 0} for m in dict.fromkeys(m for m in configured if m)]
+        live, error = False, str(e)
+    ids = [m["id"] for m in models]
+    default = settings.openai_image_model if settings.openai_image_model in ids else (ids[0] if ids else "")
+    return {"models": models, "default": default, "live": live, "error": error}
+
+
+@app.get("/image-models")
+def image_models():
+    """The image-model dropdown's options: every image model OpenAI lists
+    for this key right now (newest first), plus the default
+    (OPENAI_IMAGE_MODEL when it is still listed)."""
+    return {"success": True, **_image_models()}
 
 
 @app.post("/switch-image-provider")

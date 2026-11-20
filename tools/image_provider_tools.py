@@ -5,6 +5,8 @@ poster gets built), plus the dispatcher that picks the active provider
 (from image_config.json via core.image_models) and reports which provider
 to fall forward to if it fails. Retry counts come from
 settings.max_image_attempts instead of a hardcoded loop bound."""
+import re
+import time
 from io import BytesIO
 
 import requests
@@ -77,7 +79,7 @@ def _generate_openai_image(prompt: str, api_key: str = "", model: str = None, as
     return Image.open(BytesIO(requests.get(data["url"], timeout=60).content)).convert("RGB")
 
 
-def _generate_openai_dalle3(prompt: str, api_key: str = "", aspect: float = None) -> Image.Image:
+def _generate_openai_dalle3(prompt: str, api_key: str = "", aspect: float = None, model: str = None) -> Image.Image:
     """Last-resort fallback. DALL-E 3 predates gpt-image's native text
     rendering and reliably garbles poster text/logos — this tier exists so
     the app still produces *an* image if both gpt-image tiers are down, not
@@ -89,7 +91,7 @@ def _generate_openai_dalle3(prompt: str, api_key: str = "", aspect: float = None
         "https://api.openai.com/v1/images/generations",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         json={
-            "model": settings.openai_last_resort_image_model, "prompt": prompt[:4000],
+            "model": model or settings.openai_last_resort_image_model, "prompt": prompt[:4000],
             "n": 1, "response_format": "url",
             "size": "1024x1792" if aspect is None or aspect < 0.87 else ("1792x1024" if aspect > 1.15 else "1024x1024"),
         },
@@ -128,3 +130,42 @@ def generate_background(prompt: str, config: dict, aspect: float = None) -> Imag
         if next_provider:
             raise ProviderFailedError(err, name, next_provider["name"], next_provider["label"])
         raise
+
+
+# ---------------------------------------------------------------------------
+# Picking a model by name (Ad Studio's image-model dropdown)
+# ---------------------------------------------------------------------------
+
+_IMAGE_MODEL_RE = re.compile(r"^(gpt-image|chatgpt-image|dall-e)")
+_SNAPSHOT_RE = re.compile(r"-\d{4}-\d{2}-\d{2}$")
+_MODELS_TTL = 600
+_models_cache = {"models": None, "at": 0.0}
+
+
+def list_openai_image_models() -> list:
+    """The image models this OpenAI key can use right now, from OpenAI's
+    own model list (GET /v1/models), newest first. Dated snapshots (e.g.
+    gpt-image-2-2026-04-21) are left out since their undated name points at
+    the same model. Cached for 10 minutes; raises if OpenAI can't be reached."""
+    if _models_cache["models"] is not None and time.time() - _models_cache["at"] < _MODELS_TTL:
+        return _models_cache["models"]
+    if not settings.openai_api_key:
+        raise Exception("OPENAI_API_KEY is not set")
+    r = requests.get("https://api.openai.com/v1/models",
+                     headers={"Authorization": f"Bearer {settings.openai_api_key}"}, timeout=30)
+    if r.status_code != 200:
+        raise Exception(f"OpenAI model list {r.status_code}: {r.text[:200]}")
+    models = [m for m in r.json().get("data", [])
+              if _IMAGE_MODEL_RE.match(m.get("id", "")) and not _SNAPSHOT_RE.search(m["id"])]
+    models.sort(key=lambda m: m.get("created", 0), reverse=True)
+    result = [{"id": m["id"], "created": m.get("created", 0)} for m in models]
+    _models_cache.update(models=result, at=time.time())
+    return result
+
+
+def generate_with_model(prompt: str, model: str, aspect: float = None) -> Image.Image:
+    """One image from the named OpenAI model, with no fallback chain: the
+    user picked it, so a failure is reported rather than silently swapped."""
+    if model.startswith("dall-e"):
+        return _generate_openai_dalle3(prompt, aspect=aspect, model=model)
+    return _generate_openai_image(prompt, model=model, aspect=aspect)

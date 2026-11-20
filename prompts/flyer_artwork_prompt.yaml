@@ -1,6 +1,7 @@
 # Used by: skills/flyer_compositing_skill.py build_artwork_prompt().
 # Asks the high-tier text model to write the image-model prompt for the
-# MIDDLE ARTWORK of a templated flyer (Generic / Service / Webinar). The
+# MIDDLE ARTWORK of a templated flyer (Service / Webinar; Generic uses
+# prompts/generic_image_prompt.yaml or the user's custom prompt). The
 # header, footer, headline, dates, contact details and QR code are all
 # drawn afterward by the composer from saved assets, so the artwork must be
 # a pure picture: no text, no logos, no QR codes.

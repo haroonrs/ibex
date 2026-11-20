@@ -19,7 +19,7 @@ from io import BytesIO
 from core.flyer_templates import get_template, normalize_fields, validate_fields
 from core.image_models import load_config as load_image_config
 from skills.flyer_compositing_skill import build_artwork_prompt, compose_flyer
-from tools.image_provider_tools import ProviderFailedError, generate_background
+from tools.image_provider_tools import ProviderFailedError, generate_background, generate_with_model
 
 __all__ = ["FlyerValidationError", "ProviderFailedError", "generate_flyer", "sample"]
 
@@ -42,9 +42,11 @@ def sample(template_name, raw_fields, scale=0.5):
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def generate_flyer(template_name, raw_fields, campaign=None, static_dir="static"):
-    """Returns {"path", "prompt", "inputs"}. Raises FlyerValidationError for
-    bad input and ProviderFailedError when the active image model fails."""
+def generate_flyer(template_name, raw_fields, campaign=None, static_dir="static", image_model=None):
+    """Returns {"path", "prompt", "inputs", "provider"}. image_model (from
+    Ad Studio's dropdown) uses that OpenAI model only; without it the active
+    provider chain runs. Raises FlyerValidationError for bad input and
+    ProviderFailedError when the active chain's model fails."""
     get_template(template_name)
     values = normalize_fields(template_name, raw_fields)
     errors = validate_fields(template_name, values)
@@ -57,7 +59,12 @@ def generate_flyer(template_name, raw_fields, campaign=None, static_dir="static"
     config = load_image_config()
     prompt = build_artwork_prompt(template_name, values, campaign or {}, aspect, config)
     print(f"[flyer] {template_name} artwork {box[2] - box[0]}x{box[3] - box[1]}, prompt: {prompt[:160]}...")
-    artwork = generate_background(prompt, config, aspect=aspect)
+    if image_model:
+        # Chosen in Ad Studio's model dropdown: that model only, no fallback chain.
+        artwork = generate_with_model(prompt, image_model, aspect=aspect)
+    else:
+        artwork = generate_background(prompt, config, aspect=aspect)
+    provider = image_model or config.get("active_provider", "openai_image")
 
     flyer, _ = compose_flyer(template_name, values, artwork=artwork)
     os.makedirs(static_dir, exist_ok=True)
@@ -67,7 +74,7 @@ def generate_flyer(template_name, raw_fields, campaign=None, static_dir="static"
     flyer.save(path, "JPEG", quality=95)
     with open(os.path.join(static_dir, f"{name}.json"), "w", encoding="utf-8") as f:
         json.dump({"template": template_name, "inputs": values, "prompt": prompt,
-                   "provider": config.get("active_provider", "openai_image"),
+                   "provider": provider,
                    "created_at": stamp.isoformat()}, f, indent=2)
     print(f"[flyer] saved -> {path}")
-    return {"path": path.replace(os.sep, "/"), "prompt": prompt, "inputs": values}
+    return {"path": path.replace(os.sep, "/"), "prompt": prompt, "inputs": values, "provider": provider}
