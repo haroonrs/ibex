@@ -56,13 +56,15 @@ class ModelRouter:
                 return "ollama"
         return "ollama"  # unreachable - ollama always matches above
 
-    def get_model(self, tier: ModelTier) -> Model:
+    def get_model(self, tier: ModelTier, openai_model_id: Optional[str] = None) -> Model:
         provider = self._primary_provider(tier)
         if provider == "groq":
             return Groq(id=self.settings.GROQ_MODEL_ID, api_key=self.settings.GROQ_API_KEY, **self._retry_kwargs())
         if provider == "openai":
             return OpenAIChat(
-                id=self.settings.OPENAI_MODEL_ID, api_key=self.settings.OPENAI_API_KEY, **self._retry_kwargs()
+                id=openai_model_id or self.settings.OPENAI_MODEL_ID,
+                api_key=self.settings.OPENAI_API_KEY,
+                **self._retry_kwargs(),
             )
         return self._ollama_model()
 
@@ -83,10 +85,11 @@ class ModelRouter:
             return Groq(id=self.settings.GROQ_MODEL_ID, api_key=self.settings.GROQ_API_KEY, **self._retry_kwargs())
         return None
 
-    def agent_kwargs(self, tier: ModelTier) -> Dict[str, Any]:
-        """Convenience bundle of the kwargs every Agent builder needs."""
+    def agent_kwargs(self, tier: ModelTier, openai_model_id: Optional[str] = None) -> Dict[str, Any]:
+        """Convenience bundle of the kwargs every Agent builder needs.
+        ``openai_model_id`` overrides OPENAI_MODEL_ID for this agent only."""
         return {
-            "model": self.get_model(tier),
+            "model": self.get_model(tier, openai_model_id),
             "fallback_config": self.get_fallback_config(tier),
             "parser_model": self.get_parser_model(tier),
             "debug_mode": self.settings.DEBUG_MODE,

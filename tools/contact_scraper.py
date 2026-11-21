@@ -4,6 +4,8 @@ from urllib.parse import urlparse
 from tools.contact_extraction import extract_contacts
 from tools.scraping import fetch_with_fallback
 
+MAX_FOLLOW_LINKS = 3
+
 
 def scrape_contacts(url: str) -> str:
     """
@@ -11,7 +13,8 @@ def scrape_contacts(url: str) -> str:
     schema.org JSON-LD structured data, the page footer (mailto:/tel: links and
     text), and - only if those find nothing - a broader scan of the whole page
     (mailto:/tel: links and page text) plus LinkedIn URLs. If still nothing useful
-    is found, follows same-site About/Contact/Team links one level deep.
+    is found, follows same-site About/Contact/Team links one level deep
+    until an email is found.
 
     Uses a multi-engine fallback chain (requests -> Scrapling -> Crawl4AI ->
     Playwright) so JavaScript-rendered pages still work, bounded by
@@ -31,9 +34,11 @@ def scrape_contacts(url: str) -> str:
 
     data = extract_contacts(result.html, url)
 
-    if not data["emails"] and not data["phones"] and not data["linkedin_urls"]:
-        for link in data["follow_links"]:
-            if urlparse(link).netloc != urlparse(url).netloc:
+    # Follow same-site Contact/About/Team links until an email turns up: a
+    # home page often shows only a phone number, with the email on Contact.
+    if not data["emails"]:
+        for link in data["follow_links"][:MAX_FOLLOW_LINKS]:
+            if urlparse(link).netloc != urlparse(url).netloc or link.rstrip("/") == url.rstrip("/"):
                 continue
             sub_result = fetch_with_fallback(link)
             if not sub_result.success or not sub_result.html:
@@ -43,7 +48,7 @@ def scrape_contacts(url: str) -> str:
             data["phones"] |= sub_data["phones"]
             data["linkedin_urls"] |= sub_data["linkedin_urls"]
             data["name_hints"].extend(sub_data["name_hints"])
-            if data["emails"] or data["phones"] or data["linkedin_urls"]:
+            if data["emails"]:
                 break
 
     return json.dumps(

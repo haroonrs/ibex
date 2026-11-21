@@ -5,33 +5,6 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 
-class BusinessResearch(BaseModel):
-    business_name: str
-    location: str
-    services: List[str]
-    icp: str = Field(
-        description=(
-            "Narrative description of the business's ideal customers - the types of "
-            "people or OTHER small businesses who would buy its services. This is about "
-            "who the target business SELLS TO, never businesses that do the same thing "
-            "as the target itself (no competitors)."
-        )
-    )
-    icp_categories: List[str] = Field(
-        description=(
-            "3-6 concrete, generic small-business or consumer categories that are this "
-            "business's customers, phrased as short searchable terms (e.g. for a tax "
-            "consultancy: 'restaurants', 'hair salons', 'medical clinics', 'retail "
-            "stores'; for a marketing agency: 'law firms', 'gyms', 'real estate agents'). "
-            "These are used verbatim as search queries to find leads, so they must never "
-            "be the target business's own category or a synonym of it."
-        )
-    )
-    branding_notes: Optional[str] = Field(
-        default=None, description="Notable branding, tone, or positioning details"
-    )
-
-
 class CampaignTarget(BaseModel):
     """User-controlled market segment passed to the sourcing agents."""
 
@@ -67,6 +40,8 @@ class LeadSource(BaseModel):
     business_address: Optional[str] = None
     city: Optional[str] = None
     public_phone: Optional[str] = None
+    # An email the directory itself publishes (OpenStreetMap).
+    public_email: Optional[str] = None
     google_place_id: Optional[str] = None
     google_maps_url: Optional[str] = None
     rating: Optional[float] = None
@@ -75,6 +50,8 @@ class LeadSource(BaseModel):
     business_types: List[str] = Field(default_factory=list)
     evidence_urls: List[str] = Field(default_factory=list)
     verification_status: str = "discovered"
+    # Every source that listed this business (e.g. ["yellow_pages", "google_places"]).
+    found_by: List[str] = Field(default_factory=list)
     stitching_instructions: Optional[str] = Field(
         default=None,
         description=(
@@ -82,10 +59,6 @@ class LeadSource(BaseModel):
             "additional pages/steps to combine to reach an actual lead's contact info."
         ),
     )
-
-
-class LeadSourceList(BaseModel):
-    sources: List[LeadSource]
 
 
 class Lead(BaseModel):
@@ -118,6 +91,8 @@ class Lead(BaseModel):
     rating: Optional[float] = None
     review_count: Optional[int] = None
     business_status: Optional[str] = None
+    # Every source that listed this business (e.g. ["yellow_pages", "google_places"]).
+    found_by: List[str] = Field(default_factory=list)
 
 
 class LeadList(BaseModel):
@@ -140,13 +115,10 @@ class RunSummary(BaseModel):
     database_saved: bool = False
     database_message: str = "Database persistence was not requested."
     discovery_metrics: Optional[Dict[str, object]] = None
-
-
-class SourcingCampaignResponse(BaseModel):
-    campaign: CampaignTarget
-    lead_sources: List[LeadSource]
-    leads: List[Lead]
-    run_summary: RunSummary
+    # Tokens, paid API calls and estimated cost of the run (see usage.py).
+    usage: Optional[Dict[str, object]] = None
+    # True when the person stopped the run before it finished.
+    stopped_early: bool = False
 
 
 class DiscoveryOptions(BaseModel):
@@ -155,7 +127,7 @@ class DiscoveryOptions(BaseModel):
     # Provider names intentionally remain open-ended. Each provider adapter emits
     # the same Candidate contract before normalization into LeadSource.
     providers: List[str] = Field(
-        default_factory=lambda: ["google_places", "web_search", "yellow_pages", "chambers"],
+        default_factory=lambda: ["yellow_pages", "overture", "foursquare", "openstreetmap", "web_search", "chambers"],
         min_length=1,
     )
     oversampling_factor: int = Field(default=3, ge=1, le=10)
@@ -163,6 +135,18 @@ class DiscoveryOptions(BaseModel):
     results_per_query: int = Field(default=10, ge=1, le=20)
     max_pages_per_query: int = Field(default=2, ge=1, le=3)
     enrichment_batch_size: int = Field(default=10, ge=1, le=25)
+    # Enrichment batches researched at the same time. Higher is faster but
+    # uses more of the LLM's tokens-per-minute allowance at once.
+    enrichment_concurrency: int = Field(default=4, ge=1, le=8)
+    # Per business: its team/about page plus web searches for its owner or
+    # decision maker (free search engines). Off = faster, no decision makers.
+    find_decision_makers: bool = True
+    # When a business's website shows no email, one web search for
+    # "@its-domain" to find one published elsewhere.
+    search_for_emails: bool = True
+    # Google Places requests this run may spend (each is billed). Can only lower
+    # the server's GOOGLE_PLACES_MAX_REQUESTS_PER_RUN, never raise it.
+    google_max_requests: Optional[int] = Field(default=None, ge=1, le=500)
 
 
 class DiscoveryMetrics(BaseModel):
@@ -177,9 +161,14 @@ class DiscoveryMetrics(BaseModel):
     provider_counts: Dict[str, int] = Field(default_factory=dict)
     rejection_counts: Dict[str, int] = Field(default_factory=dict)
     provider_errors: Dict[str, int] = Field(default_factory=dict)
+    # The first error message per source, so a person can see why one added nothing.
+    provider_error_samples: Dict[str, str] = Field(default_factory=dict)
+    # Queries a paid provider refused because the run's request limit was used up.
+    stopped_by_limit: Dict[str, int] = Field(default_factory=dict)
     exhausted_before_target: bool = False
     enrichment_batches: int = 0
     sources_attempted: int = 0
+    enrichment_errors: int = 0
     leads_before_global_deduplication: int = 0
 
 

@@ -5,4 +5,18 @@ services:
       - "8000:8000"
     env_file:
       - .env
+    environment:
+      SEARXNG_URL: http://searxng:8080
+    depends_on:
+      - searxng
+    restart: unless-stopped
+
+  # Free metasearch for web lookups (tools/search_chain.py). Not exposed
+  # publicly; only the backend queries it.
+  searxng:
+    image: searxng/searxng:latest
+    volumes:
+      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-change-me}
     restart: unless-stopped
