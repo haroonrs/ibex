@@ -1,0 +1,34 @@
+{
+  "file_name": "lead-upload-template.csv",
+  "uploaded_by": "frontend-user@example.com",
+  "records": [
+    {
+      "first_name": "Harry",
+      "last_name": "Potter",
+      "email": "hp@example.com",
+      "phone": "65664545",
+      "address_line1": "5245 Address ln",
+      "address_line2": "",
+      "city": "Dallas",
+      "state": "TX",
+      "country": "USA",
+      "zip_code": "96524",
+      "company_name": "",
+      "job_title": ""
+    },
+    {
+      "first_name": "Priya",
+      "last_name": "Nair",
+      "email": "priya.nair@example.com",
+      "phone": "+1-214-555-0199",
+      "address_line1": "100 Main St",
+      "address_line2": "Suite 400",
+      "city": "Austin",
+      "state": "TX",
+      "country": "USA",
+      "zip_code": "78701",
+      "company_name": "Nair Consulting LLC",
+      "job_title": "Managing Partner"
+    }
+  ]
+}

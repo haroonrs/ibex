@@ -273,3 +273,84 @@ def test_batch_rejects_too_many_records(
 def test_batch_rejects_non_object_items(db: FakeDatabase, client: TestClient) -> None:
     assert client.post("/bitrixLeads", json=[1, 2]).status_code == 422
     assert db.executed == []
+
+
+def test_file_upload_writes_batch_and_leads(db: FakeDatabase, client: TestClient) -> None:
+    db.fetchone_results = [(4,), (401,), (4001,), (4002,)]
+    harry = {
+        "first_name": "Harry ", "last_name": "Potter", "email": "hp@gmai.com",
+        "phone": "65664545", "address_line1": "5245 Address ln", "address_line2": "",
+        "city": "Dallas", "state": "TX", "country": "USA", "zip_code": "96524",
+        "company_name": "", "job_title": "",
+    }
+
+    response = client.post(
+        "/fileUploadLeads",
+        json={
+            "file_name": "leads.csv",
+            "uploaded_by": "ops@example.com",
+            "records": [harry, {"email": "b@example.com"}],
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json() == {"upload_id": 401, "row_count": 2, "lead_ids": [4001, 4002]}
+    assert db.statements("SELECT lead_source_id")[0][1] == ("FILE_UPLOAD",)
+    assert db.statements("INSERT INTO file_upload_batch")[0][1] == (
+        "leads.csv", "ops@example.com", 2
+    )
+    lead_inserts = db.statements("INSERT INTO file_upload_lead")
+    assert lead_inserts[0][1][:-1] == (
+        4, 401, "Harry", "Potter", "hp@gmai.com", "65664545", "5245 Address ln", None,
+        "Dallas", "TX", "USA", "96524", None, None,
+    )
+    assert lead_inserts[0][1][-1].obj == harry  # raw_payload keeps the original row
+    assert lead_inserts[1][1][4] == "b@example.com"
+
+
+def test_file_upload_accepts_camel_case_and_numbers(db: FakeDatabase, client: TestClient) -> None:
+    db.fetchone_results = [(4,), (401,), (4001,)]
+
+    response = client.post(
+        "/fileUploadLeads",
+        json={
+            "fileName": "leads.xlsx",
+            "records": [{"firstName": "Alex", "email": "a@example.com", "zipCode": 75001}],
+        },
+    )
+
+    assert response.status_code == 201
+    assert db.statements("INSERT INTO file_upload_batch")[0][1] == ("leads.xlsx", None, 1)
+    _, params = db.statements("INSERT INTO file_upload_lead")[0]
+    assert (params[2], params[4], params[11]) == ("Alex", "a@example.com", "75001")
+
+
+@pytest.mark.parametrize(
+    ("body", "detail"),
+    [
+        ({}, "records must be a JSON array"),
+        ({"records": "x"}, "records must be a JSON array"),
+        ({"records": []}, "records must contain at least one record"),
+        ({"records": [1]}, "records[0]: Each record must be an object"),
+        ({"records": [{"email": "  "}]}, "records[0]: Missing required field: email"),
+        ({"records": [{"email": "not-an-email"}]}, "records[0]: email is not a valid email address"),
+    ],
+)
+def test_file_upload_rejects_invalid_body(
+    db: FakeDatabase, client: TestClient, body: dict[str, Any], detail: str
+) -> None:
+    response = client.post("/fileUploadLeads", json=body)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == detail
+    assert db.executed == []
+
+
+def test_file_upload_rejects_too_many_records(
+    db: FakeDatabase, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app_module, "MAX_BATCH_SIZE", 2)
+    records = [{"email": f"user{i}@example.com"} for i in range(3)]
+
+    assert client.post("/fileUploadLeads", json={"records": records}).status_code == 413
+    assert db.executed == []

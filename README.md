@@ -1,7 +1,7 @@
 # Lead Hub API
 
-REST API for reading campaign contacts and ingesting web-scraped, Bitrix24, and
-Zoom webinar leads into the tables defined by `rds_lead_schema.sql`.
+REST API for reading campaign contacts and ingesting web-scraped, Bitrix24, Zoom
+webinar, and file-uploaded leads into the tables defined by `rds_lead_schema.sql`.
 
 ## Configuration
 
@@ -99,6 +99,41 @@ registrant writes are one transaction; the source is `ZOOM_WEBINAR`.
   "registrants": [{"id": "reg-1", "email": "person@example.com", "first_name": "Alex", "custom_questions": []}]
 }
 ```
+
+### File upload leads
+
+`POST /fileUploadLeads` takes the rows of a lead file uploaded in the frontend. The
+frontend parses the file (template:
+[`samples/lead-upload-template.csv`](samples/lead-upload-template.csv)) and sends the
+rows as JSON:
+
+```json
+{
+  "file_name": "lead-upload-template.csv",
+  "uploaded_by": "ops@example.com",
+  "records": [{"first_name": "Harry", "last_name": "Potter", "email": "hp@example.com", "zip_code": "96524"}]
+}
+```
+
+Leads are written to `file_upload_lead` with the source `FILE_UPLOAD`. Each request
+also gets one `file_upload_batch` row (file name, uploader, row count), and every lead
+records the `upload_id` of the latest upload it appeared in. The response is
+`{"upload_id": 401, "row_count": 1, "lead_ids": [4001]}`, with one lead ID per record
+in request order.
+
+The record fields are the template columns: `first_name`, `last_name`, `email`,
+`phone`, `address_line1`, `address_line2`, `city`, `state`, `country`, `zip_code`,
+`company_name`, and `job_title` (camelCase names such as `firstName` are also
+accepted). Only `email` is required, because Zoho Campaigns contacts are keyed by
+email. Leads are upserted by email, so uploading a lead again updates the existing row.
+Values are trimmed and blank values are stored as NULL; the original record is kept in
+`raw_payload`, including any extra fields. A request can hold at most 1000 records. If
+any record is invalid, nothing is written and the error names the record, for example
+`records[2]: Missing required field: email`.
+
+Existing databases need [`migrations/001_file_upload_leads.sql`](migrations/001_file_upload_leads.sql)
+run once. It adds the `FILE_UPLOAD` source and the two tables, and it includes them
+in `v_campaign_contact`, so `GET /leads` returns uploaded leads too.
 
 All POST endpoints return HTTP 201 with the inserted lead ID(s). Company rows
 are inserted for company web-scraping leads and shared when domain or Google

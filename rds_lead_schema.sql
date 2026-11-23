@@ -32,7 +32,8 @@ CREATE TABLE lead_source (
 INSERT INTO lead_source (code, name, lead_table, scope_phase) VALUES
   ('WEB_SCRAPING', 'Web lead sourcing',       'web_scraping_lead',       'Phase 1'),
   ('BITRIX24',     'Bitrix24 leads download', 'bitrix_lead',             'Extended - TBC'),
-  ('ZOOM_WEBINAR', 'Zoom webinar leads',      'zoom_webinar_registrant', 'Extended - TBC');
+  ('ZOOM_WEBINAR', 'Zoom webinar leads',      'zoom_webinar_registrant', 'Extended - TBC'),
+  ('FILE_UPLOAD',  'Lead file upload',        'file_upload_lead',        'Extended - TBC');
 
 -- ---------------------------------------------------------------------
 -- 2. WEB SCRAPING LEADS
@@ -201,6 +202,50 @@ CREATE INDEX ix_zwr_email          ON zoom_webinar_registrant (email);
 CREATE INDEX ix_zwr_custom_q       ON zoom_webinar_registrant USING GIN (custom_questions);
 CREATE INDEX ix_zwr_zoho_pending   ON zoom_webinar_registrant (zoho_sync_status) WHERE zoho_sync_status <> 'synced';
 
+-- ---------------------------------------------------------------------
+-- 5. FILE UPLOAD LEADS
+--    One row per uploaded file + one row per lead in it (CSV template:
+--    samples/lead-upload-template.csv).
+-- ---------------------------------------------------------------------
+CREATE TABLE file_upload_batch (
+    upload_id          BIGSERIAL     PRIMARY KEY,
+    file_name          VARCHAR(255),
+    uploaded_by        VARCHAR(100),
+    row_count          INTEGER       NOT NULL DEFAULT 0,
+    created_at         TIMESTAMPTZ   NOT NULL DEFAULT now(),
+    updated_at         TIMESTAMPTZ   NOT NULL DEFAULT now()
+);
+
+CREATE TABLE file_upload_lead (
+    lead_id            BIGSERIAL     PRIMARY KEY,
+    lead_source_id     SMALLINT      NOT NULL REFERENCES lead_source,
+    upload_id          BIGINT        REFERENCES file_upload_batch ON DELETE SET NULL,  -- latest upload containing this lead
+    first_name         VARCHAR(100),
+    last_name          VARCHAR(100),
+    email              CITEXT        NOT NULL,
+    phone              VARCHAR(50),
+    address_line1      VARCHAR(255),
+    address_line2      VARCHAR(255),
+    city               VARCHAR(120),
+    state              VARCHAR(120),
+    country            VARCHAR(100),
+    zip_code           VARCHAR(20),
+    company_name       VARCHAR(255),
+    job_title          VARCHAR(200),
+    -- Zoho Campaigns sync
+    zoho_sync_status   zoho_sync_status NOT NULL DEFAULT 'pending',
+    zoho_contact_id    VARCHAR(64),
+    zoho_synced_at     TIMESTAMPTZ,
+    zoho_sync_error    TEXT,
+    -- audit
+    raw_payload        JSONB,
+    ingested_at        TIMESTAMPTZ   NOT NULL DEFAULT now(),
+    updated_at         TIMESTAMPTZ   NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX ux_ful_email   ON file_upload_lead (email);
+CREATE INDEX ix_ful_upload         ON file_upload_lead (upload_id);
+CREATE INDEX ix_ful_zoho_pending   ON file_upload_lead (zoho_sync_status) WHERE zoho_sync_status <> 'synced';
+
 -- updated_at triggers
 CREATE TRIGGER trg_ls_upd   BEFORE UPDATE ON lead_source             FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER trg_wsc_upd  BEFORE UPDATE ON web_scraping_company    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
@@ -208,9 +253,11 @@ CREATE TRIGGER trg_wsl_upd  BEFORE UPDATE ON web_scraping_lead       FOR EACH RO
 CREATE TRIGGER trg_bl_upd   BEFORE UPDATE ON bitrix_lead             FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER trg_zw_upd   BEFORE UPDATE ON zoom_webinar            FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER trg_zwr_upd  BEFORE UPDATE ON zoom_webinar_registrant FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER trg_fub_upd  BEFORE UPDATE ON file_upload_batch       FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER trg_ful_upd  BEFORE UPDATE ON file_upload_lead        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- ---------------------------------------------------------------------
--- 5. UNIFIED VIEW -> what the Zoho Campaigns sync job reads
+-- 6. UNIFIED VIEW -> what the Zoho Campaigns sync job reads
 -- ---------------------------------------------------------------------
 CREATE VIEW v_campaign_contact AS
 SELECT ls.code AS source_code, l.lead_id, l.email, l.first_name, l.last_name,
@@ -231,4 +278,10 @@ SELECT ls.code, l.lead_id, l.email, l.first_name, l.last_name,
        l.phone, l.org, l.job_title, l.city, l.country,
        l.zoho_sync_status, l.zoho_contact_id, l.ingested_at
 FROM zoom_webinar_registrant l
+JOIN lead_source ls USING (lead_source_id)
+UNION ALL
+SELECT ls.code, l.lead_id, l.email, l.first_name, l.last_name,
+       l.phone, l.company_name, l.job_title, l.city, l.country,
+       l.zoho_sync_status, l.zoho_contact_id, l.ingested_at
+FROM file_upload_lead l
 JOIN lead_source ls USING (lead_source_id);

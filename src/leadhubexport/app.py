@@ -523,3 +523,106 @@ def create_zoom_webinar_leads(
                 )
                 results.append({"webinar_pk": webinar_pk, "lead_ids": lead_ids})
     return results if is_batch else results[0]
+
+
+# Columns of the lead upload template (samples/lead-upload-template.csv).
+FILE_UPLOAD_FIELDS = (
+    "first_name", "last_name", "email", "phone", "address_line1", "address_line2",
+    "city", "state", "country", "zip_code", "company_name", "job_title",
+)
+
+FILE_UPLOAD_BATCH_INSERT = """
+    INSERT INTO file_upload_batch (file_name, uploaded_by, row_count)
+    VALUES (%s, %s, %s)
+    RETURNING upload_id
+"""
+
+FILE_UPLOAD_LEAD_UPSERT = """
+    INSERT INTO file_upload_lead (
+        lead_source_id, upload_id, first_name, last_name, email, phone,
+        address_line1, address_line2, city, state, country, zip_code,
+        company_name, job_title, raw_payload
+    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+    ON CONFLICT (email) DO UPDATE SET
+        lead_source_id = EXCLUDED.lead_source_id,
+        upload_id = EXCLUDED.upload_id,
+        first_name = EXCLUDED.first_name,
+        last_name = EXCLUDED.last_name,
+        phone = EXCLUDED.phone,
+        address_line1 = EXCLUDED.address_line1,
+        address_line2 = EXCLUDED.address_line2,
+        city = EXCLUDED.city,
+        state = EXCLUDED.state,
+        country = EXCLUDED.country,
+        zip_code = EXCLUDED.zip_code,
+        company_name = EXCLUDED.company_name,
+        job_title = EXCLUDED.job_title,
+        raw_payload = EXCLUDED.raw_payload
+    RETURNING lead_id
+"""
+
+
+def _camel(name: str) -> str:
+    first, *rest = name.split("_")
+    return first + "".join(part.capitalize() for part in rest)
+
+
+def _clean(value: Any) -> str | None:
+    """Trim spreadsheet values; blank cells become NULL."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _parse_file_upload_lead(record: Any) -> tuple[Any, ...]:
+    if not isinstance(record, dict):
+        raise HTTPException(status_code=422, detail="Each record must be an object")
+    values = {name: _clean(_pick(record, name, _camel(name))) for name in FILE_UPLOAD_FIELDS}
+    email = values["email"]
+    if email is None:
+        raise HTTPException(status_code=422, detail="Missing required field: email")
+    if "@" not in email:
+        raise HTTPException(status_code=422, detail="email is not a valid email address")
+    return (*values.values(), Jsonb(record))
+
+
+@app.post("/fileUploadLeads", status_code=201)
+def create_file_upload_leads(payload: dict[str, Any]) -> dict[str, Any]:
+    """Rows of an uploaded lead file, parsed by the frontend and sent as JSON."""
+    records = _pick(payload, "records", "leads")
+    if not isinstance(records, list):
+        raise HTTPException(status_code=422, detail="records must be a JSON array")
+    if not records:
+        raise HTTPException(status_code=422, detail="records must contain at least one record")
+    if len(records) > MAX_BATCH_SIZE:
+        raise HTTPException(
+            status_code=413, detail=f"An upload may contain at most {MAX_BATCH_SIZE} records"
+        )
+    leads = []
+    for index, record in enumerate(records):
+        try:
+            leads.append(_parse_file_upload_lead(record))
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code, detail=f"records[{index}]: {exc.detail}"
+            ) from exc
+
+    with psycopg.connect(Settings().connection_string()) as connection:
+        with connection.cursor() as cursor:
+            source_id = _source_id(cursor, "FILE_UPLOAD")
+            cursor.execute(
+                FILE_UPLOAD_BATCH_INSERT,
+                (
+                    _clean(_pick(payload, "file_name", "fileName")),
+                    _clean(_pick(payload, "uploaded_by", "uploadedBy")),
+                    len(leads),
+                ),
+            )
+            upload_id = cursor.fetchone()[0]
+            lead_ids = _insert_many(
+                cursor,
+                FILE_UPLOAD_LEAD_UPSERT,
+                [(source_id, upload_id, *values) for values in leads],
+            )
+    return {"upload_id": upload_id, "row_count": len(leads), "lead_ids": lead_ids}

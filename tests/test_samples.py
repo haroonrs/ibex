@@ -43,6 +43,7 @@ def load(name: str) -> Any:
             "zoom-webinar-leads.bulk",
             [(3,), (301,), (3001,), (302,), (3002,), (3003,)],
         ),
+        ("/fileUploadLeads", "file-upload-leads", [(4,), (401,), (4001,), (4002,)]),
     ],
 )
 def test_post_samples_match_responses(
@@ -89,6 +90,11 @@ ERROR_REQUESTS = {
     ),
     "bulk_empty_array": ("post", "/bitrixLeads", []),
     "bulk_too_many_records": ("post", "/bitrixLeads", [_bitrix(i) for i in range(1001)]),
+    "file_upload_record_missing_email": (
+        "post",
+        "/fileUploadLeads",
+        {"records": [{"email": "a@example.com"}, {"first_name": "No email"}]},
+    ),
 }
 
 

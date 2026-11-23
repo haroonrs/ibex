@@ -52,5 +52,10 @@
     "request": "POST /bitrixLeads with more than 1000 records",
     "status": 413,
     "body": {"detail": "A request may contain at most 1000 records"}
+  },
+  "file_upload_record_missing_email": {
+    "request": "POST /fileUploadLeads (the second record has no email)",
+    "status": 422,
+    "body": {"detail": "records[1]: Missing required field: email"}
   }
 }
