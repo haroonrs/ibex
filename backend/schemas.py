@@ -48,6 +48,16 @@ class FlyerRequest(BaseModel):
     image_model: str = ""
 
 
+class PromptImageRequest(BaseModel):
+    """POST /generate-from-prompt (Ad Studio's Generic playground). prompt is
+    used word for word; attachments are [{"name", "data"}] with data the
+    file base64-encoded (images, or ZIPs of images); image_model as in
+    FlyerRequest (empty = OPENAI_IMAGE_MODEL)."""
+    prompt: str = ""
+    attachments: list[dict] = []
+    image_model: str = ""
+
+
 class SwitchProviderRequest(BaseModel):
     provider: str
 

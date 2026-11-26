@@ -52,6 +52,10 @@ Since the poster's own headline/CTA/bullets now run right up to the model's own 
 
 > There's no OpenAI image model named "GPT 5.2" — that name belongs to a text/reasoning model line, not an image model. `gpt-image-2.5-sunburst` is the correct current OpenAI image model for best quality; if a newer one ships later, just change `OPENAI_IMAGE_MODEL` in `.env` — no code change needed.
 
+### Generic playground (prompt + reference images)
+
+`POST /generate-from-prompt` takes `{"prompt": "...", "attachments": [{"name": "logo.png", "data": "<base64>"}], "image_model": ""}`. Attachments can be images (PNG, JPG, WEBP, GIF, BMP) or ZIP files of images; ZIPs are unpacked server-side. The prompt is sent word for word, followed by the list of attached images in order, so it can refer to them by name ("put logo.png top-left"). With attachments the call goes to OpenAI's edits endpoint (reference images); without, to plain image generation. Limits: 16 images, 20 MB per file, 40 MB total. Response: same as `/generate-flyer` (`clean_image_url`, `provider`, `prompt`) plus `references` (the file names used). The model redraws logos and QR codes, so check QR codes scan before publishing.
+
 ### Brand assets (real logo + CEO/team photo + contact URL)
 
 `BRAND_LOGO_URL` / `BRAND_CEO_PHOTO_URL` / `BRAND_CEO_NAME` / `BRAND_CEO_TITLE` / `BRAND_CONTACT_URL` in `.env` are this deployment's own real assets — same single-business scope as the Facebook/Instagram/LinkedIn credentials, not per-campaign. Public URLs only (e.g. a public-read S3 object, same convention `tools/s3_tool.py` already uses for generated images: `https://<bucket>.s3.<region>.amazonaws.com/<key>`).

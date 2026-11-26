@@ -169,3 +169,33 @@ def generate_with_model(prompt: str, model: str, aspect: float = None) -> Image.
     if model.startswith("dall-e"):
         return _generate_openai_dalle3(prompt, aspect=aspect, model=model)
     return _generate_openai_image(prompt, model=model, aspect=aspect)
+
+
+def edit_with_model(prompt: str, images: list, model: str, aspect: float = None) -> Image.Image:
+    """One image from the named gpt-image model, guided by reference images
+    (the Images API edits endpoint, up to 16 images). images is
+    [(file_name, png_bytes)]; the model sees them in this order. Asks for
+    input_fidelity=high so logos and faces stay close to the originals, and
+    retries without it for models that don't accept that option."""
+    if model.startswith("dall-e"):
+        raise Exception(f"{model} can't use attached images. Pick a gpt-image model.")
+    key = settings.openai_api_key
+    if not key:
+        raise Exception("OpenAI image generation requires OPENAI_API_KEY")
+    fields = {"model": model, "prompt": prompt[:32000], "n": "1", "size": _openai_size(model, aspect),
+              "quality": "high", "input_fidelity": "high"}
+    for _ in range(2):
+        files = [("image[]", (name, data, "image/png")) for name, data in images]
+        r = requests.post("https://api.openai.com/v1/images/edits", headers={"Authorization": f"Bearer {key}"},
+                          data=fields, files=files, timeout=300)
+        if r.status_code == 400 and "input_fidelity" in r.text and "input_fidelity" in fields:
+            fields.pop("input_fidelity")
+            continue
+        break
+    if r.status_code != 200:
+        raise Exception(f"OpenAI {model} {r.status_code}: {r.text[:300]}")
+    data = r.json()["data"][0]
+    if data.get("b64_json"):
+        import base64
+        return Image.open(BytesIO(base64.b64decode(data["b64_json"]))).convert("RGB")
+    return Image.open(BytesIO(requests.get(data["url"], timeout=60).content)).convert("RGB")

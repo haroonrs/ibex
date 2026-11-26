@@ -16,12 +16,15 @@ import uuid
 from datetime import datetime, timezone
 from io import BytesIO
 
+from core.config import settings
 from core.flyer_templates import get_template, normalize_fields, validate_fields
 from core.image_models import load_config as load_image_config
 from skills.flyer_compositing_skill import build_artwork_prompt, compose_flyer
-from tools.image_provider_tools import ProviderFailedError, generate_background, generate_with_model
+from tools.attachment_tool import AttachmentError, prepare_attachments
+from tools.image_provider_tools import ProviderFailedError, edit_with_model, generate_background, generate_with_model
 
-__all__ = ["FlyerValidationError", "ProviderFailedError", "generate_flyer", "sample"]
+__all__ = ["AttachmentError", "FlyerValidationError", "ProviderFailedError", "generate_flyer",
+           "generate_from_prompt", "sample"]
 
 
 class FlyerValidationError(Exception):
@@ -78,3 +81,47 @@ def generate_flyer(template_name, raw_fields, campaign=None, static_dir="static"
                    "created_at": stamp.isoformat()}, f, indent=2)
     print(f"[flyer] saved -> {path}")
     return {"path": path.replace(os.sep, "/"), "prompt": prompt, "inputs": values, "provider": provider}
+
+
+def _reference_prompt(prompt: str, names: list) -> str:
+    """The user's prompt word for word, then the attached images listed in
+    the order the model receives them, so the prompt can refer to each one
+    by file name or by what it shows."""
+    if not names:
+        return prompt
+    listing = "\n".join(f"{i}. {name}" for i, name in enumerate(names, 1))
+    return (f"{prompt}\n\nAttached reference images, in order:\n{listing}\n"
+            "Use the attached images as the prompt describes; where an image is mentioned by file name or by what "
+            "it shows (logo, QR code, header, footer, photo, product), include it in the design. Keep logos, QR "
+            "codes and any text in them as faithful to the originals as possible.")
+
+
+def generate_from_prompt(prompt, attachments=None, static_dir="static", image_model=None):
+    """Ad Studio's Generic playground: the user's own prompt plus optional
+    attached images (ZIPs unpacked) as references. Without attachments the
+    prompt goes to the image model as it is; with them, to the edits
+    endpoint with the images listed after the prompt. The result fills the
+    whole Generic (blank) canvas and is saved like any flyer. Returns
+    {"path", "prompt", "provider", "references"}; raises AttachmentError
+    for unusable attachments."""
+    prompt = (prompt or "").strip()
+    if not prompt:
+        raise AttachmentError("Describe the image you want.")
+    images = prepare_attachments(attachments or [])
+    model = image_model or settings.openai_image_model
+    names = [name for name, _ in images]
+    full_prompt = _reference_prompt(prompt, names)
+    print(f"[playground] {model}, {len(images)} reference image(s), prompt: {prompt[:160]}...")
+    artwork = edit_with_model(full_prompt, images, model) if images else generate_with_model(full_prompt, model)
+
+    flyer, _ = compose_flyer("generic", normalize_fields("generic", {}), artwork=artwork)
+    os.makedirs(static_dir, exist_ok=True)
+    stamp = datetime.now(timezone.utc)
+    name = f"flyer_generic_{stamp:%Y%m%d%H%M%S}_{uuid.uuid4().hex[:6]}"
+    path = os.path.join(static_dir, f"{name}.jpg")
+    flyer.save(path, "JPEG", quality=95)
+    with open(os.path.join(static_dir, f"{name}.json"), "w", encoding="utf-8") as f:
+        json.dump({"template": "generic", "mode": "playground", "prompt": full_prompt, "references": names,
+                   "provider": model, "created_at": stamp.isoformat()}, f, indent=2)
+    print(f"[playground] saved -> {path}")
+    return {"path": path.replace(os.sep, "/"), "prompt": full_prompt, "provider": model, "references": names}

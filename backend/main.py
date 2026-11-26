@@ -21,7 +21,7 @@ from agents import facebook_agent, flyer_agent, image_agent, instagram_agent, li
 from backend.schemas import (ActivateFacebookAdRequest, ActivateLinkedInAdRequest, CreateFacebookAdRequest,
                               CreateLinkedInAdRequest, FacebookAdIdsRequest, FacebookAdInsightsRequest,
                               FacebookAudienceEstimateRequest, FlyerRequest, GenerateImageRequest, GenerateRequest, PostRequest,
-                              RetryEventRequest, SwitchProviderRequest, UpdateFacebookAdBudgetRequest)
+                              PromptImageRequest, RetryEventRequest, SwitchProviderRequest, UpdateFacebookAdBudgetRequest)
 from core.config import settings
 from core.flyer_templates import ASSET_DIR, load_config as load_flyer_config, public_config
 from core.image_models import get_providers, load_config
@@ -261,6 +261,34 @@ def generate_flyer(req: FlyerRequest):
             "next_provider_label": e.next_provider_label,
             "error": str(e),
         })
+    except Exception as e:
+        return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+
+
+@app.post("/generate-from-prompt")
+def generate_from_prompt(req: PromptImageRequest):
+    """Ad Studio's Generic playground: the user's prompt word for word, with
+    optional attached images (or ZIPs of images) as references. Same
+    response shape as /generate-flyer for template "generic"."""
+    try:
+        model = req.image_model.strip()
+        if model and model not in {m["id"] for m in _image_models()["models"]}:
+            return JSONResponse({"success": False, "error": f"Image model {model!r} is not available. Pick another one."},
+                                status_code=400)
+        result = flyer_agent.generate_from_prompt(req.prompt, req.attachments, static_dir=_STATIC_DIR,
+                                                  image_model=model or None)
+        url = "/static/" + os.path.basename(result["path"])
+        return {
+            "success": True,
+            "template": "generic",
+            "image_url": url,
+            "clean_image_url": url,
+            "provider": result["provider"],
+            "prompt": result["prompt"],
+            "references": result["references"],
+        }
+    except flyer_agent.AttachmentError as e:
+        return JSONResponse({"success": False, "error": str(e)}, status_code=400)
     except Exception as e:
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 
