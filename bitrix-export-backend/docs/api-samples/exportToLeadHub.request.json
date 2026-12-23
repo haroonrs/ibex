@@ -1,0 +1,62 @@
+{
+  "method": "POST",
+  "url": "http://127.0.0.1:8000/exportToLeadHub",
+  "headers": {
+    "Content-Type": "application/json",
+    "X-API-Key": "<EXPORT_API_KEY, if configured>"
+  },
+  "body": {
+    "leads": [
+      {
+        "id": 33055,
+        "title": "Complete CRM form \"Contact\"",
+        "name": "Jane",
+        "lastName": "Doe",
+        "stageId": "IN_PROCESS",
+        "sourceId": "WEBFORM",
+        "sourceDescription": "",
+        "webformId": 9,
+        "assignedById": 25,
+        "opportunity": 0,
+        "isManualOpportunity": "N",
+        "createdTime": "2026-09-27T19:26:57+03:00",
+        "email": "jane.doe@example.com",
+        "phone": "+15550100104",
+        "contactId": 4101,
+        "contact": {
+          "email": "jane.doe@example.com",
+          "first_name": "Jane",
+          "last_name": "Doe",
+          "phone": "+15550100104"
+        },
+        "category": "Contact",
+        "category_type": "web_form"
+      },
+      {
+        "id": 33021,
+        "title": "+1 555 010 0101 - Incoming call",
+        "name": "",
+        "lastName": "",
+        "stageId": "NEW",
+        "sourceId": "CALL",
+        "sourceDescription": "Call routed to: 15550100100.",
+        "webformId": 0,
+        "assignedById": 25,
+        "opportunity": 0,
+        "isManualOpportunity": "N",
+        "createdTime": "2026-09-26T16:05:12+03:00",
+        "email": "",
+        "phone": "+15550100101",
+        "contactId": 0,
+        "contact": {
+          "email": null,
+          "first_name": null,
+          "last_name": null,
+          "phone": "+15550100101"
+        },
+        "category": "Inbound call",
+        "category_type": "inbound_call"
+      }
+    ]
+  }
+}

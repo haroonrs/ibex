@@ -1,0 +1,29 @@
+{
+  "401 Unauthorized (missing or wrong X-API-Key)": {
+    "detail": "Invalid or missing X-API-Key"
+  },
+  "422 Unprocessable Entity (empty leads)": {
+    "detail": [
+      {
+        "type": "too_short",
+        "loc": [
+          "body",
+          "leads"
+        ],
+        "msg": "List should have at least 1 item after validation, not 0",
+        "input": [],
+        "ctx": {
+          "field_type": "List",
+          "min_length": 1,
+          "actual_length": 0
+        }
+      }
+    ]
+  },
+  "502 Bad Gateway (Lead Hub rejected the leads)": {
+    "detail": "Lead Hub rejected leads 1-2 (0 already saved): HTTP 422: [1]: Missing required field: createdTime"
+  },
+  "503 Service Unavailable (LEAD_HUB_API_URL not set)": {
+    "detail": "LEAD_HUB_API_URL is not configured on the Bitrix export backend"
+  }
+}
