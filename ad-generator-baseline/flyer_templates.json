@@ -1,0 +1,156 @@
+{
+  "_instructions": "Flyer templates for Ad Studio (Generic / Service / Webinar). Service and Webinar = saved header and footer assets + AI middle artwork + exact text and QR drawn by skills/flyer_compositing_skill.py. Generic (layout.blank) is a blank canvas: the generated image fills the whole flyer, from the custom image_prompt word for word or an AI-written picture-only prompt. Positions are pixels on the canvas. Assets live in assets/flyers/; needs_original=true marks assets cut from the reference flyers that should be replaced with higher-resolution originals (same file name, transparent or white background).",
+
+  "canvas": {"width": 1080, "height": 1350, "background": "#ffffff"},
+  "colors": {
+    "navy": "#191a4a",
+    "blue": "#0165ac",
+    "orange": "#f26522",
+    "ring": "#cfe7f8",
+    "ink": "#141414",
+    "muted": "#3a3d52",
+    "placeholder": "#e9edf3",
+    "watermark_word": "#eef1f6",
+    "watermark_pattern": "#e3e8f0"
+  },
+  "_contact_note": "contact and speaker below are fallbacks; each template's contact_* / speaker_* fields (group \"details\", edited once in Ad Studio's Brand profile) carry the defaults users see. A field's step says where Ad Studio shows it: brief (default), review (Review copy) or flyer (Flyer & publish).",
+  "contact": {"email": "hello@agfintax.com", "website": "www.agfintax.com", "phone": "(425) 395-4318"},
+  "logo_tagline": "Financial & Tax Services",
+  "speaker": {"label": "Speaker", "name": "Anil Grandhi (AG)", "title": "CEO - AG FinTax"},
+
+  "assets": {
+    "logo": {"file": "agfintax-logo.png", "label": "AG FinTax logo", "source": "Growth Suite logo file (original)", "needs_original": false},
+    "webinar_badge": {"file": "webinar-badge.png", "label": "FREE LIVE WEBINAR badge", "source": "Cut from the webinar reference flyer", "needs_original": true},
+    "speaker_photo": {"file": "speaker-anil-grandhi.png", "label": "Anil Grandhi photo", "source": "Cut from the webinar reference flyer", "needs_original": true},
+    "speaker_awards": {"file": "speaker-awards.png", "label": "Award and credential badges", "source": "Cut from the webinar reference flyer", "needs_original": true},
+    "icon_calendar": {"file": "icon-calendar.png", "label": "Calendar icon", "source": "Cut from the webinar reference flyer", "needs_original": true},
+    "icon_clock": {"file": "icon-clock.png", "label": "Clock icon", "source": "Cut from the webinar reference flyer", "needs_original": true},
+    "footer_navy_mail": {"file": "icon-footer-navy-mail.png", "label": "Footer email icon", "source": "Cut from the webinar reference flyer", "needs_original": true},
+    "footer_navy_web": {"file": "icon-footer-navy-web.png", "label": "Footer website icon", "source": "Cut from the webinar reference flyer", "needs_original": true},
+    "footer_navy_phone": {"file": "icon-footer-navy-phone.png", "label": "Footer phone icon", "source": "Cut from the webinar reference flyer", "needs_original": true},
+    "footer_blue_mail": {"file": "icon-footer-blue-mail.png", "label": "Footer email icon", "source": "Cut from the service reference flyer", "needs_original": true},
+    "footer_blue_web": {"file": "icon-footer-blue-web.png", "label": "Footer website icon", "source": "Cut from the service reference flyer", "needs_original": true},
+    "footer_blue_phone": {"file": "icon-footer-blue-phone.png", "label": "Footer phone icon", "source": "Cut from the service reference flyer", "needs_original": true},
+    "service_cpa": {"file": "icon-service-cpa.png", "label": "CPA-Reviewed icon", "source": "Cut from the service reference flyer", "needs_original": true},
+    "service_accurate": {"file": "icon-service-accurate.png", "label": "Accurate icon", "source": "Cut from the service reference flyer", "needs_original": true},
+    "service_timely": {"file": "icon-service-timely.png", "label": "Timely Filing icon", "source": "Cut from the service reference flyer", "needs_original": true}
+  },
+
+  "footers": {
+    "navy": {"color": "navy", "items": [["footer_navy_mail", "email"], ["footer_navy_web", "website"], ["footer_navy_phone", "phone"]]},
+    "blue": {"color": "blue", "items": [["footer_blue_mail", "email"], ["footer_blue_phone", "phone"], ["footer_blue_web", "website"]]}
+  },
+
+  "timezones": [
+    {"key": "PT", "label": "Pacific Time", "zone": "America/Los_Angeles"},
+    {"key": "MT", "label": "Mountain Time", "zone": "America/Denver"},
+    {"key": "CT", "label": "Central Time", "zone": "America/Chicago"},
+    {"key": "ET", "label": "Eastern Time", "zone": "America/New_York"},
+    {"key": "IST", "label": "India Standard Time", "zone": "Asia/Kolkata"}
+  ],
+  "us_timezone_row": ["PT", "CT", "ET"],
+
+  "templates": {
+    "generic": {
+      "label": "Generic",
+      "title": "Create your image",
+      "fields": [
+        {"key": "topic", "label": "Image idea", "type": "text", "max": 90, "step": "review",
+         "hint": "Written by AI from your brief. Used to write the image prompt; not printed on the image."},
+        {"key": "image_prompt", "label": "Custom image prompt (optional)", "type": "textarea", "max": 4000, "step": "flyer",
+         "placeholder": "Describe exactly the image you want",
+         "hint": "Replaces the AI-written prompt word for word. Leave empty and AI writes a picture-only prompt from your brief."}
+      ],
+      "assets": [],
+      "asset_summary": "Blank canvas: no logo, footer, text or watermark",
+      "layout": {"blank": true},
+      "artwork_instructions": "A single striking image for a social media post. Use the campaign context (what the business does, the event, the ad copy) to choose one clear visual idea for the topic."
+    },
+
+    "service": {
+      "label": "Service",
+      "title": "Create your service flyer",
+      "fields": [
+        {"key": "topic", "label": "Service topic", "type": "text", "required": true, "max": 70,
+         "placeholder": "Filed a business tax extension?"},
+        {"key": "message", "label": "Key message (optional)", "type": "textarea", "max": 160,
+         "placeholder": "September 15th deadline.\nDelays may increase interest and penalties.",
+         "hint": "The first line is highlighted in orange."},
+        {"key": "qr_url", "label": "QR destination URL", "type": "url", "required": true,
+         "placeholder": "https://agfintax.com/services"},
+        {"key": "qr_callout", "label": "QR callout", "type": "text", "max": 40, "default": "SCAN HERE TO GET STARTED."},
+        {"key": "watermark", "label": "Watermark text (optional)", "type": "text", "max": 40, "step": "flyer",
+         "hint": "Repeated faintly behind the artwork. Leave empty to use the key message's first line; short phrases look best."},
+        {"key": "instructions", "label": "Artwork direction (optional)", "type": "textarea", "max": 500, "step": "flyer",
+         "placeholder": "Any specific visual direction for the middle artwork"},
+        {"key": "contact_email", "label": "Email", "type": "email", "group": "details", "max": 60, "default": "hello@agfintax.com"},
+        {"key": "contact_website", "label": "Website", "type": "text", "group": "details", "max": 60, "default": "www.agfintax.com"},
+        {"key": "contact_phone", "label": "Phone", "type": "text", "group": "details", "max": 30, "default": "(425) 395-4318"}
+      ],
+      "assets": ["logo", "service_cpa", "service_accurate", "service_timely", "footer_blue_mail", "footer_blue_phone", "footer_blue_web"],
+      "asset_summary": "Saved header and footer",
+      "layout": {
+        "logo": [48, 36, 300, 150],
+        "qr": [866, 22, 1052, 208],
+        "qr_callout_right": 848,
+        "headline": [70, 220, 1010, 520],
+        "artwork_bottom": 1082,
+        "artwork_min_height": 380,
+        "side_margin": 48,
+        "watermark_word": {"text": "TAX", "top": 6, "cap_height": 230},
+        "approach_label": "OUR APPROACH",
+        "approach": {"top": 1104, "items": [["service_cpa", "CPA-Reviewed"], ["service_accurate", "Accurate"], ["service_timely", "Timely Filing"]]},
+        "footer": {"style": "blue", "top": 1232},
+        "rings": [[1050, 520, 110], [40, 1010, 100]]
+      },
+      "artwork_instructions": "Service promotion flyer for a tax / accounting firm. Show the service topic as a clear, positive, professional scene (people, documents, calculators, calendars, offices) that a small-business owner instantly relates to."
+    },
+
+    "webinar": {
+      "label": "Webinar",
+      "title": "Create your webinar flyer",
+      "fields": [
+        {"key": "topic", "label": "Webinar topic", "type": "text", "required": true, "max": 80,
+         "placeholder": "7 Bookkeeping Mistakes to Fix Before Year-End",
+         "hint": "A leading number is shown large, like the reference flyer."},
+        {"key": "description", "label": "Description (optional)", "type": "textarea", "max": 220,
+         "placeholder": "Avoid missed deductions and prepare for year-end."},
+        {"key": "date", "label": "Webinar date", "type": "date", "required": true},
+        {"key": "time", "label": "Time", "type": "time", "required": true, "half": true, "default": "11:00"},
+        {"key": "timezone", "label": "Time zone", "type": "timezone", "required": true, "half": true, "default": "CT"},
+        {"key": "qr_url", "label": "Registration URL", "type": "url", "required": true,
+         "placeholder": "https://agfintax.com/webinar"},
+        {"key": "qr_callout", "label": "QR callout", "type": "text", "max": 30, "default": "REGISTER TODAY"},
+        {"key": "watermark", "label": "Watermark text (optional)", "type": "text", "max": 40, "step": "flyer",
+         "hint": "Repeated faintly behind the artwork. Leave empty for the date and FREE LIVE WEBINAR."},
+        {"key": "instructions", "label": "Artwork direction (optional)", "type": "textarea", "max": 500, "step": "flyer",
+         "placeholder": "Any specific visual direction for the middle artwork"},
+        {"key": "speaker_name", "label": "Speaker name", "type": "text", "group": "details", "max": 40, "default": "Anil Grandhi (AG)"},
+        {"key": "speaker_title", "label": "Speaker title", "type": "text", "group": "details", "max": 50, "default": "CEO - AG FinTax"},
+        {"key": "contact_email", "label": "Email", "type": "email", "group": "details", "max": 60, "default": "hello@agfintax.com"},
+        {"key": "contact_website", "label": "Website", "type": "text", "group": "details", "max": 60, "default": "www.agfintax.com"},
+        {"key": "contact_phone", "label": "Phone", "type": "text", "group": "details", "max": 30, "default": "(425) 395-4318"}
+      ],
+      "assets": ["logo", "webinar_badge", "speaker_photo", "speaker_awards", "icon_calendar", "icon_clock", "footer_navy_mail", "footer_navy_web", "footer_navy_phone"],
+      "asset_summary": "Saved header, speaker and footer",
+      "layout": {
+        "logo": [48, 36, 300, 150],
+        "badge": [700, 34, 1046, 134],
+        "headline": [60, 176, 1020, 470],
+        "artwork_bottom": 938,
+        "artwork_min_height": 300,
+        "side_margin": 48,
+        "watermark_word": {"text": "WEBINAR", "top": 6, "cap_height": 230},
+        "datetime_top": 956,
+        "speaker_photo": [40, 1030, 236, 1228],
+        "speaker_awards": [252, 1036, 412, 1112],
+        "speaker_text_left": 252,
+        "qr": [862, 1028, 1050, 1216],
+        "qr_callout_right": 842,
+        "footer": {"style": "navy", "top": 1236},
+        "rings": [[1060, 600, 100]]
+      },
+      "artwork_instructions": "Webinar promotion flyer for a tax / accounting firm. Show the webinar subject as an inviting, realistic still-life or workplace scene (desks, laptops with charts, binders, receipts, calendars) with no people's faces."
+    }
+  }
+}

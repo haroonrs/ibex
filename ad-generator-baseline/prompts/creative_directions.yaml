@@ -1,0 +1,276 @@
+# Used by: skills/image_compositing_skill.py _pick_creative_direction().
+#
+# Keeps generated posters from all looking the same. Every image run picks
+# ONE option from each list below (layout, hero imagery, headline
+# treatment, background), skipping whatever the last `history_size` runs
+# for that same brand already used (remembered in static/creative_history.json),
+# and hands that combination to the poster-prompt writer
+# (prompts/image_poster_prompt.yaml) as a binding creative direction.
+#
+# `brands` holds a fixed house style per business — palette, typography and
+# recurring elements stay constant so the feed reads as one brand, while the
+# rotating lists vary the composition. A brand applies when any of its
+# `match` strings appears in the company name or contact URL (case/spacing/
+# punctuation ignored). Anything else falls back to `generic`, which varies
+# the palette and visual style too since there's no house style to keep.
+#
+# Edit freely — add/remove options, no code change needed. Each option is
+# {name, desc}: `name` is only used for the no-repeat history, `desc` is
+# what the prompt writer actually sees.
+
+history_size: 4
+
+brands:
+  agfintax:
+    match: ["agfintax", "ag fintax", "grandhi"]
+
+    style_guide: |
+      AG FinTax house style — match it exactly, every poster:
+      - Bright, airy, LIGHT overall look. Backgrounds are white, off-white or
+        very pale sky blue, with soft natural daylight. Never a dark/moody
+        overall poster, never charcoal, never gold/brass/metallic accents.
+      - Brand colors: deep navy blue (#1B2160-ish) and vivid orange
+        (#F26522-ish), plus white. Royal/bright blue (#1E6FD9-ish) is allowed
+        as a secondary accent for icons or a highlight word. No other accent
+        colors.
+      - Typography: heavy, bold geometric sans-serif (Montserrat/Poppins
+        ExtraBold style) for headlines, often ALL CAPS or Title Case; clean
+        medium-weight sans for body copy. Headlines are big and dominate the
+        top half. No serif or script fonts (except on festival greetings).
+      - Headlines are two-tone: some words navy, the key phrase orange (or
+        set on an orange/white highlight bar — see headline treatment).
+      - Benefit bullets sit in a clean white rounded-corner card with a soft
+        shadow, headed by a small navy tab label in white caps (e.g. "WHAT
+        YOU'LL LEARN", "WHY IT MATTERS", "WHO SHOULD ACT"); each bullet has
+        an orange check-circle icon or orange double-chevron (») marker.
+      - Icons are simple flat line icons in navy or orange, often inside
+        circles, sometimes in a horizontal row separated by thin vertical
+        divider lines with a short caps label under each.
+      - Hero imagery is bright, realistic editorial photography of real
+        objects and settings, softly faded/feathered into the light
+        background on the side where the text sits. Text-bearing props are a
+        signature: printed words on a coffee mug, book spines, wooden blocks,
+        a notepad checklist, a laptop screen, a calendar with a date circled
+        in red, a signpost — always spelling out words tied to THIS poster's
+        topic.
+      - Overall: polished, informative, trustworthy financial-education
+        flyer, generous margins, clean alignment, crisp and legible.
+
+    wordmark: |
+      Since no real logo file is available, draw the AG FinTax logo yourself
+      in the top-left corner on a small white rounded card: "AG" in bold
+      orange on the first line, "FinTax" in bold navy below it (the "x"
+      slightly stylized), and the tiny line "Financial & Tax Services"
+      underneath in navy. Keep it small and neat — it's a logo, not a
+      headline.
+
+    footer: |
+      At the very bottom, a full-width deep navy footer band containing three
+      evenly spaced contact items, each with a small white circular icon
+      (envelope, globe, phone) followed by white text: "hello@agfintax.com",
+      "www.agfintax.com", "(425) 395-4318". This is plain contact
+      information, not a button. Spell these exactly.
+
+    layouts:
+      - name: text-left-hero-right
+        desc: >-
+          Classic split: headline, supporting line and the bullet card stacked
+          in the left ~55%; the hero photo fills the right side, bleeding off
+          the right edge and feathering softly into the pale background behind
+          the text.
+      - name: headline-band-photo-panel
+        desc: >-
+          Headline centered across the top on its own (two lines), then a large
+          photo panel with rounded corners filling the middle of the poster,
+          with the white bullet card overlapping the bottom-left of the panel.
+      - name: hero-top-headline-below
+        desc: >-
+          Hero photo fills the top ~50% edge to edge, fading into the
+          background colour at its lower edge; the big headline sits directly
+          beneath it, centered, followed by a horizontal row of 3-4 icons with
+          short caps labels separated by thin vertical dividers instead of a
+          bullet card.
+      - name: deadline-reminder
+        desc: >-
+          "Reminder" layout: small widely-letter-spaced caps eyebrow word at
+          the top (e.g. "IMPORTANT"), a huge headline, then a white rounded
+          card with a calendar icon on the left and the key date/number in a
+          bold orange pill on the right, then a grid row of audience icons
+          (who this is for). Hero photo occupies the right edge behind the
+          headline.
+      - name: arch-hero-icon-strip
+        desc: >-
+          Hero photo set inside a large soft arch / rounded-top window shape in
+          the upper right; headline and one supporting line bottom-left of it;
+          along the lower third a horizontal strip of 4 benefit icons in
+          circles, each with a 2-3 word caps label, divided by thin lines.
+      - name: centered-hero-object
+        desc: >-
+          Symmetrical, centered composition: headline centered at the top, one
+          single oversized hero object or scene centered in the middle as the
+          clear focal point, and the benefits as a neat 2x2 grid of small white
+          rounded tiles (icon + short label) below it.
+
+    hero_concepts:
+      - name: labeled-desk-still-life
+        desc: >-
+          A bright sunlit desk still-life with text-bearing props: a white
+          coffee mug printed with a short punchy phrase about the topic, a
+          stack of navy hardcover books whose spines name related concepts, a
+          spiral notepad with a hand-written 3-4 item checklist, a pen, a small
+          potted plant, a laptop with a rising chart. Invent fresh prop words
+          for this topic.
+      - name: wooden-blocks-coins
+        desc: >-
+          Stacked natural wooden blocks (like a staircase or tower), each block
+          engraved with one key concept from the topic, next to rising stacks
+          of gold coins, on a light desk with a softly blurred laptop/chart
+          behind.
+      - name: signpost-crossroads
+        desc: >-
+          A visual-metaphor landscape: a road or path splitting into options
+          with a wooden signpost whose arrows are labeled with the choices or
+          outcomes in the topic, lush green grass, bright morning sky, a
+          distant city skyline or home, painted white arrows on the road.
+      - name: person-in-context
+        desc: >-
+          A natural, candid photo of ONE relatable, non-identifiable person who
+          fits the target audience (e.g. a small-business owner, a physician, a
+          tech employee, a retiree, a self-employed creator) in their real
+          setting — clinic, home office, warehouse, shop counter, kitchen
+          table — doing something specific to the topic, bright daylight,
+          friendly and genuine, not stiff stock posing. Never a recognizable
+          real person.
+      - name: giant-calendar-date
+        desc: >-
+          A desk calendar or oversized calendar page for the relevant month,
+          the key date circled in red marker with a short hand-written note,
+          surrounded by a calculator showing a relevant number, a clipboard
+          with a form titled for the topic, and a pen.
+      - name: isometric-3d-miniature
+        desc: >-
+          A clean glossy 3D-rendered isometric miniature scene in brand navy,
+          orange and white: tiny buildings/house, coin stacks, an upward arrow,
+          a shield or document — like a polished fintech explainer
+          illustration, still bright and light.
+      - name: protection-shield-metaphor
+        desc: >-
+          A glossy 3D navy-and-white shield (or umbrella) badge with a simple
+          icon and a 2-4 word caps label about protecting the benefit,
+          floating beside a real-life scene relevant to the topic, connected
+          by thin lines to 3 small circular icon callouts with labels.
+      - name: overhead-flat-lay
+        desc: >-
+          A top-down flat-lay on a white desk: tax forms with readable titles,
+          a calculator, receipts, a phone showing a growth chart, a pen, a
+          coffee cup, paper clips — neatly arranged, bright and crisp, with
+          clear space left for the text.
+      - name: growth-seedling-jar
+        desc: >-
+          A glass jar of coins with a green seedling sprouting from it, next
+          to a small labeled card or tag naming the topic's outcome, soft
+          daylight, shallow depth of field, light background.
+
+    headline_treatments:
+      - name: navy-then-orange-lines
+        desc: >-
+          First headline line(s) in heavy navy, the key phrase on the following
+          line(s) in heavy orange; a short orange underline accent beneath.
+      - name: orange-highlight-bar
+        desc: >-
+          Headline mostly navy, with the single most important phrase set in
+          white text on a solid orange highlight bar behind it.
+      - name: white-box-highlight
+        desc: >-
+          Headline in white on a navy area, with one or two key words set in
+          navy inside crisp white highlight boxes.
+      - name: eyebrow-plus-huge
+        desc: >-
+          A small orange caps eyebrow line above (widely letter-spaced), then
+          a very large navy ALL-CAPS headline, then the second phrase in
+          orange.
+
+    backgrounds:
+      - name: clean-white
+        desc: Clean white background with a very faint light-grey dot pattern.
+      - name: pale-sky-gradient
+        desc: Soft pale-sky-blue to white gradient, airy and light.
+      - name: daylight-wash
+        desc: >-
+          White background that melts into the hero photo's bright window
+          daylight, with soft light-blue haze.
+      - name: navy-top-band
+        desc: >-
+          A deep navy band across the top third behind the headline (white
+          text), transitioning to a light/white lower section — still a
+          predominantly light poster.
+
+    festival_layouts:
+      - name: line-art-greeting
+        desc: >-
+          Festival greeting style: mostly white poster with a faint dot
+          texture; one elegant centered line-art illustration of the
+          festival's iconic symbol drawn in orange and deep maroon/navy
+          strokes; delicate hanging festive ornaments in orange and navy from
+          the top edge; small sparkle stars; "Wishing you a" in small navy
+          sans, then the festival name large in an elegant orange script; a
+          hashtag line below. Minimal text — skip the bullet card.
+      - name: festive-photo-greeting
+        desc: >-
+          Warm festival greeting: a bright, real photo of the festival's
+          traditional decorations or objects (lamps, lanterns, flowers,
+          sweets — whatever fits the festival) softly faded into a white top
+          area; greeting text centered above in navy with the festival name in
+          orange; one short line connecting it to financial well-being. Skip
+          the bullet card.
+
+generic:
+  layouts:
+    - name: split
+      desc: Text column on one side, hero image filling the other side and bleeding off the edge.
+    - name: full-bleed-overlay
+      desc: Full-bleed hero image with the headline overlaid on a gradient scrim in the lower third.
+    - name: centered-focal
+      desc: Centered single focal object with headline above and supporting text below, lots of negative space.
+    - name: framed-panel
+      desc: Headline band at top, framed image panel in the middle, benefits in a row of icons below.
+    - name: typographic
+      desc: Typography-led poster — oversized headline as the main visual, with a smaller supporting image or illustration.
+  hero_concepts:
+    - name: editorial-photo
+      desc: Bright editorial commercial photography of a specific, story-telling moment for this brand.
+    - name: 3d-render
+      desc: Glossy 3D-rendered stylized scene or hero object.
+    - name: flat-illustration
+      desc: Modern flat vector illustration with characters or objects.
+    - name: product-closeup
+      desc: Dramatic close-up of a concrete prop or product central to the message.
+    - name: collage
+      desc: Contemporary cut-paper/photo collage mixing photo cutouts with graphic shapes.
+  headline_treatments:
+    - name: two-tone
+      desc: Two-tone headline — key phrase in the accent color.
+    - name: highlight-bar
+      desc: Key phrase on a solid accent highlight bar.
+    - name: stacked-caps
+      desc: Stacked heavy all-caps headline with tight leading.
+  backgrounds:
+    - name: light
+      desc: Light, airy background.
+    - name: deep
+      desc: Rich deep-colored background.
+    - name: gradient
+      desc: Smooth two-color gradient background.
+  palettes:
+    - name: navy-coral
+      desc: Deep navy with vivid coral accents and white.
+    - name: forest-cream
+      desc: Forest green with warm cream and a mustard accent.
+    - name: blue-sunshine
+      desc: Bright royal blue with sunshine yellow and white.
+    - name: plum-peach
+      desc: Deep plum with soft peach and white.
+    - name: teal-tangerine
+      desc: Dark teal with tangerine accents and off-white.
+    - name: mono-red
+      desc: Black and white with a single bold red accent.

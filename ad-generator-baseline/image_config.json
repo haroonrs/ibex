@@ -1,0 +1,37 @@
+{
+  "_instructions": {
+    "providers": "List of image providers in fallback order. First one is used by default.",
+    "active_provider": "Set to the provider you want to use.",
+    "provider_options": ["openai_image", "openai_image_fallback", "openai_dalle3"],
+    "openai_image_note": "openai_image = gpt-image-2.5-sunburst (OpenAI's current best-quality API image model — draws the full poster, headline/CTA/icons included, directly). openai_image_fallback = gpt-image-1 (still strong, still draws text directly). openai_dalle3 = the older DALL-E 3 model, last-resort only — it predates native text rendering and reliably garbles poster text/logos. All three read OPENAI_API_KEY from .env - the api_key field below is only used as an override.",
+    "prompt_prefix": "Text prepended to every generated prompt.",
+    "prompt_suffix": "Text appended to every generated prompt.",
+    "override_prompt": "If not blank this EXACT text is used as the full prompt. Leave blank for normal operation."
+  },
+
+  "active_provider": "openai_image",
+  "providers": [
+    {
+      "name": "openai_image",
+      "label": "OpenAI gpt-image-2.5-sunburst (best quality)",
+      "enabled": true,
+      "api_key": ""
+    },
+    {
+      "name": "openai_image_fallback",
+      "label": "OpenAI gpt-image-1 (fallback)",
+      "enabled": true,
+      "api_key": ""
+    },
+    {
+      "name": "openai_dalle3",
+      "label": "OpenAI DALL-E 3 (last resort)",
+      "enabled": true,
+      "api_key": ""
+    }
+  ],
+
+  "prompt_prefix": "",
+  "prompt_suffix": "",
+  "override_prompt": ""
+}
