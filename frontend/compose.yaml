@@ -1,0 +1,19 @@
+# The backends are separate projects with their own compose files, so this
+# frontend reaches them at their published host ports via host.docker.internal
+# (override the *_BACKEND_URL vars for anything else). Run the ad-generator
+# backend on :8000, lead-source on :8001, zoho-integration on :8002 and
+# bitrix-export on :8003.
+services:
+  frontend:
+    build: .
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      - BACKEND_BASE_URL=${BACKEND_BASE_URL:-http://host.docker.internal:8000}
+      - LEAD_SOURCE_BACKEND_URL=${LEAD_SOURCE_BACKEND_URL:-http://host.docker.internal:8001}
+      - ZOHO_INTEGRATION_BACKEND_URL=${ZOHO_INTEGRATION_BACKEND_URL:-http://host.docker.internal:8002}
+      - BITRIX_EXPORT_BACKEND_URL=${BITRIX_EXPORT_BACKEND_URL:-http://host.docker.internal:8003}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
