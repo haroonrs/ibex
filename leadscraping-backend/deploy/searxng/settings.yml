@@ -1,0 +1,28 @@
+# SearXNG for Lead Finder: a self-hosted metasearch the backend queries
+# through its JSON API (SEARXNG_URL). Only the backend talks to it.
+use_default_settings: true
+server:
+  # Overridden with SEARXNG_SECRET in deployments.
+  secret_key: "lead-finder-local-dev-only"
+  limiter: false
+  image_proxy: false
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json
+# Upstream engines rate-limit one IP after bursts, so queries are spread over
+# several general web engines; the backend falls back to DDGS when all are busy.
+engines:
+  - name: bing
+    disabled: false
+  - name: mojeek
+    disabled: false
+  - name: yahoo
+    disabled: false
+  - name: startpage
+    disabled: false
+  - name: qwant
+    disabled: false
+  - name: wikidata
+    disabled: true
