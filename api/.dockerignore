@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.git
+.venv
+.pytest_cache
+.uv-cache
+.claude
+**/__pycache__
+ibex_api/modules/ad_studio/static
+output
+leads.json
+tests

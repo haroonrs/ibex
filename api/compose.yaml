@@ -1,0 +1,28 @@
+# Local run of ibex-api with its SearXNG sidecar: docker compose up --build
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      SEARXNG_URL: http://searxng:8080
+      # Lead Finder and Bitrix reach the Lead Hub in this same container.
+      LEAD_HUB_API_URL: http://127.0.0.1:8000/hub
+    volumes:
+      - ad-static:/app/ibex_api/modules/ad_studio/static
+    depends_on:
+      - searxng
+    restart: unless-stopped
+
+  searxng:
+    image: searxng/searxng:latest
+    volumes:
+      - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-change-me}
+    restart: unless-stopped
+
+volumes:
+  ad-static:

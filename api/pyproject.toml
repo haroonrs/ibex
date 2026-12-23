@@ -1,0 +1,54 @@
+[project]
+name = "ibex-api"
+version = "0.1.0"
+description = "Ibex Growth Suite backend: Lead Hub, Lead Finder, Zoho, Bitrix and Ad Studio in one FastAPI app"
+readme = "README.md"
+# Lead Finder's scraping stack (crawl4ai, scrapling, playwright) is tested on 3.11 and 3.12.
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    # Web framework (shared)
+    "fastapi>=0.141.1",
+    "uvicorn[standard]>=0.54.0",
+    "pydantic>=2.13.5",
+    "pydantic-settings>=2.7,<3",
+    "python-dotenv>=1.2.3",
+    "httpx>=0.28.1",
+    "requests>=2.32",
+    "pyyaml>=6.0",
+    "tzdata>=2025.2",
+    "boto3>=1.40",
+    # Lead Hub
+    "psycopg[binary]>=3.3,<4",
+    # LLM agents (Lead Finder and Ad Studio)
+    "agno>=1.1",
+    "openai>=1.50",
+    "groq",
+    "ollama",
+    # Lead Finder: search and scraping
+    "ddgs",
+    "trafilatura",
+    "beautifulsoup4>=4.12",
+    "scrapling[fetchers]",
+    "crawl4ai",
+    "playwright",
+    "duckdb>=2.0,<3",
+    # Ad Studio: images, flyers and events
+    "pillow>=10.4",
+    "qrcode>=7.4",
+    "feedparser>=6.0",
+    "holidays>=0.60",
+    "urllib3>=2.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
+
+[tool.uv]
+# Run from source; nothing is built or published.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
