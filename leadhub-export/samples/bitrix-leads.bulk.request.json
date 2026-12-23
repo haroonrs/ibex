@@ -1,0 +1,50 @@
+[
+  {
+    "id": 48213,
+    "createdTime": "2026-10-01T09:15:42+03:00",
+    "assignedById": 17,
+    "stageId": "IN_PROCESS",
+    "opportunity": 1500.00,
+    "sourceId": "WEB",
+    "sourceDescription": "Contact form on pricing page",
+    "title": "Corporate tax filing enquiry",
+    "name": "Daniel",
+    "lastName": "Okafor",
+    "webformId": 4,
+    "isManualOpportunity": "N",
+    "category": "Website",
+    "categoryType": "web_form",
+    "email": "daniel.okafor@example.com",
+    "phone": "+971-50-555-0123"
+  },
+  {
+    "id": 48214,
+    "createdTime": "2026-10-01T11:02:10+03:00",
+    "assignedById": 23,
+    "stageId": "UC_OJFJMS",
+    "opportunity": 0,
+    "sourceId": "AI CALLING",
+    "title": "VAT registration follow-up",
+    "name": "Aisha",
+    "lastName": "Khan",
+    "webformId": 0,
+    "isManualOpportunity": "Y",
+    "category": "AI call",
+    "categoryType": "ai_call"
+  },
+  {
+    "id": 48215,
+    "createdTime": "2026-10-01T14:30:00+03:00",
+    "assignedById": 17,
+    "stageId": "NEW",
+    "sourceId": "CALL",
+    "title": "Inbound call - payroll services",
+    "name": "Tom",
+    "lastName": "Becker",
+    "webformId": 0,
+    "isManualOpportunity": "N",
+    "category": "Call",
+    "categoryType": "call",
+    "phone": "+49-30-555-0177"
+  }
+]

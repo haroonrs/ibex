@@ -1,0 +1,55 @@
+{
+  "webinar": {
+    "id": 89012345678,
+    "uuid": "Xq4zR2b7Tq6yExampleUuid==",
+    "occurrence_id": "",
+    "topic": "Year-End Tax Planning for Small Businesses",
+    "start_time": "2026-10-15T16:00:00Z",
+    "duration": 60,
+    "timezone": "America/New_York",
+    "host_email": "webinars@example.com"
+  },
+  "registrants": [
+    {
+      "id": "9tboDiHUQAeOnbmudzWa5g",
+      "email": "jordan.miles@example.com",
+      "first_name": "Jordan",
+      "last_name": "Miles",
+      "address": "45 Harbor Road",
+      "city": "Boston",
+      "state": "MA",
+      "zip": "02110",
+      "country": "US",
+      "phone": "+1-555-0188",
+      "industry": "Retail",
+      "org": "Miles Outdoor Supply",
+      "job_title": "Owner",
+      "purchasing_time_frame": "Within a month",
+      "role_in_purchase_process": "Decision Maker",
+      "no_of_employees": "11-50",
+      "comments": "Interested in quarterly estimated tax guidance.",
+      "custom_questions": [
+        {"title": "How did you hear about us?", "value": "Newsletter"},
+        {"title": "Current accounting software", "value": "QuickBooks"}
+      ],
+      "language": "en-US",
+      "status": "approved",
+      "create_time": "2026-10-02T13:45:10Z",
+      "join_url": "https://example.zoom.us/w/89012345678?tk=EXAMPLE_TOKEN_1"
+    },
+    {
+      "id": "aQ3fP0rHSlW2ExampleReg2",
+      "email": "lena.fischer@example.com",
+      "first_name": "Lena",
+      "last_name": "Fischer",
+      "country": "DE",
+      "org": "Fischer Design GmbH",
+      "job_title": "Managing Director",
+      "custom_questions": [],
+      "language": "de-DE",
+      "status": "pending",
+      "create_time": "2026-10-02T18:20:05Z",
+      "join_url": "https://example.zoom.us/w/89012345678?tk=EXAMPLE_TOKEN_2"
+    }
+  ]
+}
