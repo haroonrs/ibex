@@ -1,4 +1,4 @@
-# AGFinTax Growth Suite (monorepo)
+# ibex: AGFinTax Growth Suite monorepo
 
 One repository holding the Growth Suite's six projects, each in its own folder with its full git history:
 
