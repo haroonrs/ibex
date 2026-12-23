@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this folder is
 
-The AGFinTax "Growth Suite": a Next.js frontend and five independent FastAPI backends. **This folder is not a git repository; each subfolder is its own**, with its own branches, dependencies, `.env` and Dockerfile. Run git and all project commands from inside the relevant subfolder. A change that crosses a contract needs a separate commit in each repo.
+The AGFinTax "Growth Suite": a Next.js frontend and five independent FastAPI backends, kept together in this one git repository (each project imported with its history via `git subtree`). Each subfolder still has its own dependencies, `.env` and Dockerfile, so run project commands from inside it. A change that crosses a contract can be one commit here.
 
 `frontend`, `ad-generator-baseline` and `zoho-export-backend` have their own CLAUDE.md with details not repeated here; read it before working there. For the other three, read the README. `frontend/AGENTS.md` also applies: it uses Next.js 16, which differs from older versions, so check `node_modules/next/dist/docs/` before writing Next code.
 
