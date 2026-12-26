@@ -34,6 +34,7 @@ const SOURCES: Record<string, string> = {
   BITRIX24: "Bitrix24",
   ZOOM_WEBINAR: "Zoom webinar",
   FILE_UPLOAD: "File upload",
+  APOLLO: "Apollo.io",
 };
 const ALL = "";
 // The Zoho export backend accepts at most this many records per write request.

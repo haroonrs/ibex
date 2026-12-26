@@ -9,6 +9,7 @@ Every Growth Suite backend in one FastAPI app. Each module is mounted under the 
 | Zoho | `/zoho` | `ibex_api/modules/crm_zoho/README.md` |
 | Bitrix | `/bitrix` | `ibex_api/modules/crm_bitrix/README.md` |
 | Ad Studio | `/ad` | `ibex_api/modules/ad_studio/README.md` |
+| Apollo.io | `/apollo` | `web/README.md`, "Apollo.io: backend contract" |
 
 A module's routes are unchanged under its prefix: the Lead Hub's `GET /leads` is now `GET /hub/leads`. The module READMEs predate the merge, so their run commands and ports no longer apply.
 

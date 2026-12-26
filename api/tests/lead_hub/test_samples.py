@@ -44,6 +44,8 @@ def load(name: str) -> Any:
             [(3,), (301,), (3001,), (302,), (3002,), (3003,)],
         ),
         ("/fileUploadLeads", "file-upload-leads", [(4,), (401,), (4001,), (4002,)]),
+        ("/apolloLeads", "apollo-leads", [(6,), (6001,)]),
+        ("/apolloLeads", "apollo-leads.bulk", [(6,), (6001,), (6002,)]),
     ],
 )
 def test_post_samples_match_responses(
@@ -95,6 +97,12 @@ ERROR_REQUESTS = {
         "/fileUploadLeads",
         {"records": [{"email": "a@example.com"}, {"first_name": "No email"}]},
     ),
+    "apollo_bulk_record_missing_email": (
+        "post",
+        "/apolloLeads",
+        [{"email": "a@example.com"}, {"first_name": "No email"}],
+    ),
+    "apollo_invalid_origin": ("post", "/apolloLeads", {"email": "x@example.com", "origin": "linkedin"}),
 }
 
 

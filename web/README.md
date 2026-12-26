@@ -18,6 +18,7 @@ With one ibex-api, set only `API_BASE_URL` (e.g. `http://localhost:8000`); each 
 | Zoho Campaigns Sync | `src/app/zoho-integration` | ibex-api `/zoho` (was zohoexport) | `ZOHO_INTEGRATION_BACKEND_URL` → `API_BASE_URL`/zoho |
 | Bitrix24 Export | `src/app/bitrix-export` | ibex-api `/bitrix` (was bitrixexport; exports to the Lead Hub) | `BITRIX_EXPORT_BACKEND_URL` → `API_BASE_URL`/bitrix (+ `BITRIX_EXPORT_API_KEY`) |
 | Lead Hub | `src/app/lead-hub` | ibex-api `/hub` (Postgres) (+ `/zoho` to sync) | `LEAD_HUB_BACKEND_URL` → `API_BASE_URL`/hub |
+| Apollo.io | `src/app/apollo` | ibex-api `/apollo` | `APOLLO_BACKEND_URL` → `API_BASE_URL`/apollo |
 | Upload | `src/app/upload` | none (CSV parsed in the browser); pushes to the Lead Hub | `LEAD_HUB_BACKEND_URL` → `API_BASE_URL`/hub |
 
 ## Run locally
@@ -173,6 +174,33 @@ are shown but start unchecked. Nothing is sent to the Lead Hub until someone
 clicks "Export to Lead Hub" (selected) or "Export all" (the shown category) and
 confirms; exporting a lead again updates it in the Lead Hub.
 
+## Apollo.io: backend contract
+
+The "Apollo.io" page (`src/app/apollo`) talks to ibex-api's `/apollo` module
+(`APOLLO_BACKEND_URL`, else `API_BASE_URL`/apollo). The module holds `APOLLO_API_KEY`;
+the browser never sees it. The `/api/apollo` proxy allow-lists:
+
+| Endpoint | Request | Response |
+|---|---|---|
+| `GET /config` | | `{"seniorities", "max_enrich_per_request", "max_per_page", "configured", "lead_hub_configured"}` |
+| `POST /people/search` | `{"titles", "seniorities", "person_locations", "organization_locations", "employee_ranges": ["11,50"], "domains", "keywords", "page", "per_page"}` (at least one filter) | `{"people": [{"apollo_person_id", "first_name", "last_name", "job_title", "company_name", "has_email", "has_location"}], "page", "per_page", "total_entries", "total_pages"}`. Free; no emails, last names obscured |
+| `POST /people/enrich` | `{"person_ids": [...]}` (at most `max_enrich_per_request`) | `{"items": [lead], "not_found": [ids], "credits_consumed", "error"}`. **Spends Apollo credits**, about 1 per matched person; `error` is set if Apollo failed part-way (the leads already paid for are still returned) |
+| `GET /lists` | | `{"items": [{"id", "name", "count"}]}`, contact lists only |
+| `POST /contacts/search` | `{"list_ids", "keywords", "page", "per_page"}` | `{"items": [lead], "page", "per_page", "total_entries", "total_pages"}`. Free |
+| `POST /export-to-lead-hub` | `{"leads": [lead, ...]}`, leads as the two calls above return them | `{"sent", "items": [{"lead_id", "email"}]}`; 422 if a lead has no email, 503 without `LEAD_HUB_API_URL`, 502 if the Lead Hub rejects them |
+
+A lead is `{"origin": "search" | "saved_contact", "apollo_person_id", "apollo_contact_id",
+"first_name", "last_name", "email", "email_status", "phone", "job_title", "seniority",
+"linkedin_url", "company_name", "company_domain", "industry", "city", "state",
+"country", "location", "apollo_lists", "apollo": {Apollo's own object}}`.
+
+The page has two tabs. **Search Apollo** searches for free; the person ticks people
+(across pages) and clicks "Reveal emails", which asks for confirmation with the credit
+cost before calling `/people/enrich`. **Saved contacts** loads the account's lists when
+the tab first opens and pages through its contacts. Both show leads for review; leads
+without an email start unticked and can't be exported. Phone numbers are not revealed
+for searched people (8 extra credits each and a webhook); saved contacts keep theirs.
+
 ## Lead Hub: backend contract
 
 The Lead Hub (AWS RDS) is served by the `leadhubexport` backend
@@ -202,6 +230,8 @@ through the source's own backend (which is configured with `LEAD_HUB_API_URL`):
   response → `{sent, message}`), which posts them to the Lead Hub's `/webScrapingLeads`.
 - Bitrix24 Export: its backend's `POST /exportToLeadHub` (above) posts them to
   the Lead Hub's `/bitrixLeads`.
+- Apollo.io: the module's `POST /export-to-lead-hub` (above) posts them to the
+  Lead Hub's `/apolloLeads`.
 - Upload: the one source without a backend. The page reads a CSV from the
   person's computer in the browser, matches its columns to the template (first
   name, last name, email, phone, address lines 1 and 2, city, state, country,

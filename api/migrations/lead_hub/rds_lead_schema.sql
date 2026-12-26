@@ -33,7 +33,8 @@ INSERT INTO lead_source (code, name, lead_table, scope_phase) VALUES
   ('WEB_SCRAPING', 'Web lead sourcing',       'web_scraping_lead',       'Phase 1'),
   ('BITRIX24',     'Bitrix24 leads download', 'bitrix_lead',             'Extended - TBC'),
   ('ZOOM_WEBINAR', 'Zoom webinar leads',      'zoom_webinar_registrant', 'Extended - TBC'),
-  ('FILE_UPLOAD',  'Lead file upload',        'file_upload_lead',        'Extended - TBC');
+  ('FILE_UPLOAD',  'Lead file upload',        'file_upload_lead',        'Extended - TBC'),
+  ('APOLLO',       'Apollo.io',               'apollo_lead',             'Extended - TBC');
 
 -- ---------------------------------------------------------------------
 -- 2. WEB SCRAPING LEADS
@@ -246,6 +247,45 @@ CREATE UNIQUE INDEX ux_ful_email   ON file_upload_lead (email);
 CREATE INDEX ix_ful_upload         ON file_upload_lead (upload_id);
 CREATE INDEX ix_ful_zoho_pending   ON file_upload_lead (zoho_sync_status) WHERE zoho_sync_status <> 'synced';
 
+-- ---------------------------------------------------------------------
+-- 5b. APOLLO.IO LEADS
+--     People found in Apollo (origin 'search', email revealed with credits)
+--     or contacts saved in the Apollo account (origin 'saved_contact').
+-- ---------------------------------------------------------------------
+CREATE TABLE apollo_lead (
+    lead_id            BIGSERIAL     PRIMARY KEY,
+    lead_source_id     SMALLINT      NOT NULL REFERENCES lead_source,
+    origin             VARCHAR(20)   NOT NULL CHECK (origin IN ('search', 'saved_contact')),
+    apollo_person_id   VARCHAR(64),
+    apollo_contact_id  VARCHAR(64),
+    first_name         VARCHAR(100),
+    last_name          VARCHAR(100),
+    email              CITEXT        NOT NULL,
+    email_status       VARCHAR(40),
+    phone              VARCHAR(50),
+    job_title          VARCHAR(200),
+    seniority          VARCHAR(50),
+    linkedin_url       VARCHAR(500),
+    company_name       VARCHAR(255),
+    company_domain     VARCHAR(255),
+    industry           VARCHAR(200),
+    city               VARCHAR(120),
+    state              VARCHAR(120),
+    country            VARCHAR(100),
+    -- Zoho Campaigns sync
+    zoho_sync_status   zoho_sync_status NOT NULL DEFAULT 'pending',
+    zoho_contact_id    VARCHAR(64),
+    zoho_synced_at     TIMESTAMPTZ,
+    zoho_sync_error    TEXT,
+    -- audit
+    raw_payload        JSONB,
+    ingested_at        TIMESTAMPTZ   NOT NULL DEFAULT now(),
+    updated_at         TIMESTAMPTZ   NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX ux_apl_email   ON apollo_lead (email);
+CREATE INDEX ix_apl_person         ON apollo_lead (apollo_person_id);
+CREATE INDEX ix_apl_zoho_pending   ON apollo_lead (zoho_sync_status) WHERE zoho_sync_status <> 'synced';
+
 -- updated_at triggers
 CREATE TRIGGER trg_ls_upd   BEFORE UPDATE ON lead_source             FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER trg_wsc_upd  BEFORE UPDATE ON web_scraping_company    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
@@ -255,6 +295,7 @@ CREATE TRIGGER trg_zw_upd   BEFORE UPDATE ON zoom_webinar            FOR EACH RO
 CREATE TRIGGER trg_zwr_upd  BEFORE UPDATE ON zoom_webinar_registrant FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER trg_fub_upd  BEFORE UPDATE ON file_upload_batch       FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER trg_ful_upd  BEFORE UPDATE ON file_upload_lead        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE TRIGGER trg_apl_upd  BEFORE UPDATE ON apollo_lead             FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- ---------------------------------------------------------------------
 -- 6. UNIFIED VIEW -> what the Zoho Campaigns sync job reads
@@ -284,4 +325,10 @@ SELECT ls.code, l.lead_id, l.email, l.first_name, l.last_name,
        l.phone, l.company_name, l.job_title, l.city, l.country,
        l.zoho_sync_status, l.zoho_contact_id, l.ingested_at
 FROM file_upload_lead l
+JOIN lead_source ls USING (lead_source_id)
+UNION ALL
+SELECT ls.code, l.lead_id, l.email, l.first_name, l.last_name,
+       l.phone, l.company_name, l.job_title, l.city, l.country,
+       l.zoho_sync_status, l.zoho_contact_id, l.ingested_at
+FROM apollo_lead l
 JOIN lead_source ls USING (lead_source_id);

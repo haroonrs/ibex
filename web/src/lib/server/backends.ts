@@ -55,6 +55,12 @@ export function bitrixExportApiKey(): string | undefined {
   return process.env.BITRIX_EXPORT_API_KEY || undefined;
 }
 
+/** Apollo.io: APOLLO_BACKEND_URL, then API_BASE_URL/apollo. Never falls back
+ * to the other modules' backends. */
+export function apolloBackendUrl(): string {
+  return trim(process.env.APOLLO_BACKEND_URL || apiModuleUrl("apollo") || "http://localhost:8000/apollo");
+}
+
 /** Lead Hub (where every lead source lands its leads; Postgres):
  * LEAD_HUB_BACKEND_URL, then API_BASE_URL/hub. With neither set it is not
  * connected, and sources can't send leads to it yet. */

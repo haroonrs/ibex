@@ -16,5 +16,6 @@ ibex-api serves each module under its own prefix:
 | `crm_zoho` | `/zoho` | zoho-export-backend |
 | `crm_bitrix` | `/bitrix` | bitrix-export-backend |
 | `ad_studio` | `/ad` | ad-generator-baseline |
+| `apollo` | `/apollo` | (new) |
 
 Run each project's commands from inside its folder. See `CLAUDE.md`, and the target design in the "Ibex Growth Suite: Azure target architecture" doc.

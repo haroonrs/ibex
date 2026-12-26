@@ -2,6 +2,7 @@ import {
   CloudUpload,
   Database,
   Download,
+  Rocket,
   ScanSearch,
   Upload,
   Video,
@@ -49,6 +50,13 @@ export const MODULES: Module[] = [
     icon: Download,
     group: "source",
     href: "/bitrix-export",
+  },
+  {
+    label: "Apollo.io",
+    description: "Find people in Apollo or load your saved contacts, then send the ones you approve to the Lead Hub.",
+    icon: Rocket,
+    group: "source",
+    href: "/apollo",
   },
   {
     label: "Upload",

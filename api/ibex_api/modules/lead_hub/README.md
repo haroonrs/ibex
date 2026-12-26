@@ -135,6 +135,24 @@ Existing databases need [`migrations/001_file_upload_leads.sql`](migrations/001_
 run once. It adds the `FILE_UPLOAD` source and the two tables, and it includes them
 in `v_campaign_contact`, so `GET /leads` returns uploaded leads too.
 
+### Apollo.io leads
+
+`POST /apolloLeads` takes one lead object or an array of them (at most 1000), sent by
+the Apollo module after a person approves them. `origin` is `search` (found in
+Apollo's database, email revealed with credits) or `saved_contact` (a contact saved in
+the Apollo account); it defaults to `search`. `email` is required and leads are upserted
+by email, so sending a lead again updates it; a later record without
+`apollo_person_id`, `apollo_contact_id` or `phone` keeps the stored value. The other
+fields are `first_name`, `last_name`, `email_status`, `job_title`, `seniority`,
+`linkedin_url`, `company_name`, `company_domain`, `industry`, `city`, `state` and
+`country`; the whole record (including Apollo's own object under `apollo`) is kept in
+`raw_payload`. Leads are written to `apollo_lead` with the source `APOLLO`. The response
+is `{"lead_id", "email"}` per record, an array for an array.
+
+Existing databases need [`002_apollo_leads.sql`](../../../migrations/lead_hub/002_apollo_leads.sql)
+run once, after 001. It adds the `APOLLO` source and the table, and includes it in
+`v_campaign_contact`, so `GET /leads` returns Apollo leads too.
+
 All POST endpoints return HTTP 201 with the inserted lead ID(s). Company rows
 are inserted for company web-scraping leads and shared when domain or Google
 Place ID already exists. `/health` is a process health check, not a DB check.

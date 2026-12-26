@@ -525,6 +525,91 @@ def create_zoom_webinar_leads(
     return results if is_batch else results[0]
 
 
+APOLLO_ORIGINS = {"search", "saved_contact"}
+
+APOLLO_LEAD_UPSERT = """
+    INSERT INTO apollo_lead (
+        lead_source_id, origin, apollo_person_id, apollo_contact_id, first_name,
+        last_name, email, email_status, phone, job_title, seniority, linkedin_url,
+        company_name, company_domain, industry, city, state, country, raw_payload
+    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+    ON CONFLICT (email) DO UPDATE SET
+        lead_source_id = EXCLUDED.lead_source_id,
+        origin = EXCLUDED.origin,
+        apollo_person_id = COALESCE(EXCLUDED.apollo_person_id, apollo_lead.apollo_person_id),
+        apollo_contact_id = COALESCE(EXCLUDED.apollo_contact_id, apollo_lead.apollo_contact_id),
+        first_name = EXCLUDED.first_name,
+        last_name = EXCLUDED.last_name,
+        email_status = EXCLUDED.email_status,
+        phone = COALESCE(EXCLUDED.phone, apollo_lead.phone),
+        job_title = EXCLUDED.job_title,
+        seniority = EXCLUDED.seniority,
+        linkedin_url = EXCLUDED.linkedin_url,
+        company_name = EXCLUDED.company_name,
+        company_domain = EXCLUDED.company_domain,
+        industry = EXCLUDED.industry,
+        city = EXCLUDED.city,
+        state = EXCLUDED.state,
+        country = EXCLUDED.country,
+        raw_payload = EXCLUDED.raw_payload
+    RETURNING lead_id
+"""
+
+
+def _parse_apollo_lead(record: Any) -> tuple[Any, ...]:
+    if not isinstance(record, dict):
+        raise HTTPException(status_code=422, detail="Each record must be an object")
+    email = _clean(_pick(record, "email"))
+    if email is None:
+        raise HTTPException(status_code=422, detail="Missing required field: email")
+    if "@" not in email:
+        raise HTTPException(status_code=422, detail="email is not a valid email address")
+    origin = _clean(_pick(record, "origin", default="search"))
+    if origin not in APOLLO_ORIGINS:
+        raise HTTPException(status_code=422, detail="origin must be search or saved_contact")
+    field = lambda name: _clean(_pick(record, name, _camel(name)))  # noqa: E731
+    return (
+        origin,
+        field("apollo_person_id"),
+        field("apollo_contact_id"),
+        field("first_name"),
+        field("last_name"),
+        email,
+        field("email_status"),
+        field("phone"),
+        field("job_title"),
+        field("seniority"),
+        field("linkedin_url"),
+        field("company_name"),
+        field("company_domain"),
+        field("industry"),
+        field("city"),
+        field("state"),
+        field("country"),
+        Jsonb(record),
+    )
+
+
+@app.post("/apolloLeads", status_code=201)
+def create_apollo_leads(
+    payload: dict[str, Any] | list[dict[str, Any]],
+) -> dict[str, Any] | list[dict[str, Any]]:
+    """People found in Apollo.io or saved there, upserted by email."""
+    leads, is_batch = _records(payload, _parse_apollo_lead)
+
+    with psycopg.connect(Settings().connection_string()) as connection:
+        with connection.cursor() as cursor:
+            source_id = _source_id(cursor, "APOLLO")
+            lead_ids = _insert_many(
+                cursor, APOLLO_LEAD_UPSERT, [(source_id, *values) for values in leads]
+            )
+
+    results = [
+        {"lead_id": lead_id, "email": values[5]} for lead_id, values in zip(lead_ids, leads)
+    ]
+    return results if is_batch else results[0]
+
+
 # Columns of the lead upload template (samples/lead-upload-template.csv).
 FILE_UPLOAD_FIELDS = (
     "first_name", "last_name", "email", "phone", "address_line1", "address_line2",

@@ -57,5 +57,15 @@
     "request": "POST /fileUploadLeads (the second record has no email)",
     "status": 422,
     "body": {"detail": "records[1]: Missing required field: email"}
+  },
+  "apollo_bulk_record_missing_email": {
+    "request": "POST /apolloLeads (the second record has no email)",
+    "status": 422,
+    "body": {"detail": "[1]: Missing required field: email"}
+  },
+  "apollo_invalid_origin": {
+    "request": "POST /apolloLeads with origin \"linkedin\"",
+    "status": 422,
+    "body": {"detail": "origin must be search or saved_contact"}
   }
 }

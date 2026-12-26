@@ -36,6 +36,7 @@ MODULES = (
     Module("crm_zoho", "/zoho", "ibex_api.modules.crm_zoho.api:app"),
     Module("crm_bitrix", "/bitrix", "ibex_api.modules.crm_bitrix.api:app"),
     Module("ad_studio", "/ad", "ibex_api.modules.ad_studio.backend.main:app"),
+    Module("apollo", "/apollo", "ibex_api.modules.apollo.api:app"),
 )
 MODULE_KEYS = tuple(m.key for m in MODULES)
 
