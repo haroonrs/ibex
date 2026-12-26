@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import date, datetime, timezone
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import psycopg
+import psycopg.sql
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +17,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
+
+    # Which Postgres the Lead Hub reads and writes: AWS RDS (DATABASE_URL or the
+    # DB_*/RDS_* fields) or Supabase (SUPABASE_DB_URL). Only one is used at a time.
+    lead_hub_database: Literal["aws", "supabase"] = "aws"
 
     database_url: str | None = None
     db_host: str | None = Field(
@@ -41,7 +47,22 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("DB_SCHEMA", "RDS_SCHEMA"),
     )
 
+    # Supabase: the connection string from the project's "Connect" panel. Use the
+    # session pooler (port 5432) unless the server has IPv6; the direct host is
+    # IPv6-only. The transaction pooler (6543) works too: prepared statements are
+    # turned off for Supabase.
+    supabase_db_url: str | None = None
+    supabase_db_sslmode: str = "require"
+
     def connection_string(self) -> str:
+        if self.lead_hub_database == "supabase":
+            if not self.supabase_db_url:
+                raise ValueError("Missing database configuration: SUPABASE_DB_URL")
+            # No startup options: Supabase's pooler doesn't reliably pass them on,
+            # so connect() sets the search path per transaction instead.
+            return psycopg.conninfo.make_conninfo(
+                self.supabase_db_url, sslmode=self.supabase_db_sslmode
+            )
         # The lead tables live in db_schema; public stays on the path for extension
         # types such as citext.
         options = f"-c search_path={self.db_schema},public"
@@ -75,12 +96,60 @@ class Settings(BaseSettings):
 MAX_BATCH_SIZE = 1000
 T = TypeVar("T")
 
+logger = logging.getLogger(__name__)
+
+
+def connect(settings: Settings | None = None) -> psycopg.Connection:
+    """A connection to the selected Lead Hub database (LEAD_HUB_DATABASE)."""
+    settings = settings or Settings()
+    try:
+        conninfo = settings.connection_string()
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if settings.lead_hub_database != "supabase":
+        return psycopg.connect(conninfo, connect_timeout=10)
+    # Supabase's poolers don't keep prepared statements between clients.
+    connection = psycopg.connect(conninfo, prepare_threshold=None, connect_timeout=10)
+    # Each request is one transaction, so SET LOCAL covers all of it and never
+    # leaks to other clients of the pooler. Supabase keeps extensions such as
+    # citext in the "extensions" schema.
+    connection.execute(
+        psycopg.sql.SQL("SET LOCAL search_path TO {}, public, extensions").format(
+            psycopg.sql.Identifier(settings.db_schema)
+        )
+    )
+    return connection
+
 app = FastAPI(title="Lead Hub API", version="1.0.0")
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/database")
+def database() -> dict[str, Any]:
+    """Which database the Lead Hub uses, and whether it answers. Never shows credentials."""
+    settings = Settings()
+    result: dict[str, Any] = {
+        "database": settings.lead_hub_database,
+        "schema": settings.db_schema,
+        "reachable": False,
+        "error": None,
+    }
+    try:
+        with connect(settings) as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM lead_source")
+            cursor.fetchone()
+        result["reachable"] = True
+    except HTTPException as exc:
+        result["error"] = exc.detail
+    except psycopg.Error as exc:
+        # psycopg messages can name the host, so the details go to the log only.
+        logger.warning("Lead Hub database check failed: %s", exc)
+        result["error"] = f"{type(exc).__name__}: could not query the database (details in the API log)"
+    return result
 
 
 @app.get("/leads")
@@ -99,7 +168,7 @@ def read_leads(
         ORDER BY v.ingested_at DESC, v.lead_id DESC
     """
 
-    with psycopg.connect(Settings().connection_string()) as connection:
+    with connect() as connection:
         with connection.cursor() as cursor:
             cursor.execute(query, (from_date, to_date))
             rows = cursor.fetchall()
@@ -281,7 +350,7 @@ def create_web_scraping_leads(
 ) -> dict[str, int | None] | list[dict[str, int | None]]:
     leads, is_batch = _records(payload, _parse_web_scraping_lead)
 
-    with psycopg.connect(Settings().connection_string()) as connection:
+    with connect() as connection:
         with connection.cursor() as cursor:
             source_id = _source_id(cursor, "WEB_SCRAPING")
             rows = []
@@ -367,7 +436,7 @@ def create_bitrix_leads(
 ) -> dict[str, int] | list[dict[str, int]]:
     leads, is_batch = _records(payload, _parse_bitrix_lead)
 
-    with psycopg.connect(Settings().connection_string()) as connection:
+    with connect() as connection:
         with connection.cursor() as cursor:
             source_id = _source_id(cursor, "BITRIX24")
             lead_ids = _insert_many(
@@ -507,7 +576,7 @@ def create_zoom_webinar_leads(
     webinars, is_batch = _records(payload, _parse_zoom_webinar)
 
     results = []
-    with psycopg.connect(Settings().connection_string()) as connection:
+    with connect() as connection:
         with connection.cursor() as cursor:
             source_id = _source_id(cursor, "ZOOM_WEBINAR")
             for webinar_values, registrant_values in webinars:
@@ -597,7 +666,7 @@ def create_apollo_leads(
     """People found in Apollo.io or saved there, upserted by email."""
     leads, is_batch = _records(payload, _parse_apollo_lead)
 
-    with psycopg.connect(Settings().connection_string()) as connection:
+    with connect() as connection:
         with connection.cursor() as cursor:
             source_id = _source_id(cursor, "APOLLO")
             lead_ids = _insert_many(
@@ -693,7 +762,7 @@ def create_file_upload_leads(payload: dict[str, Any]) -> dict[str, Any]:
                 status_code=exc.status_code, detail=f"records[{index}]: {exc.detail}"
             ) from exc
 
-    with psycopg.connect(Settings().connection_string()) as connection:
+    with connect() as connection:
         with connection.cursor() as cursor:
             source_id = _source_id(cursor, "FILE_UPLOAD")
             cursor.execute(

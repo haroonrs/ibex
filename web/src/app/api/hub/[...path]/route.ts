@@ -6,12 +6,16 @@ import { notFound, proxyJson } from "@/lib/server/proxy";
 // Only these Lead Hub backend (leadhubexport) endpoints are reachable through
 // the proxy, each with its own timeout (contract in the README):
 //   GET  leads?from&to   -> [{source_code, lead_id, email, first_name, last_name, ...}, ...]
+//   GET  database        -> {database: "aws" | "supabase", schema, reachable, error}
 //   POST fileUploadLeads {file_name, uploaded_by, records: [...]}
 //                        -> {upload_id, row_count, lead_ids}  (Upload module; at most 1000 records)
 // Sources send leads to the Lead Hub through their own backends, not this proxy.
 // The Upload module is the exception: it has no backend (the CSV is parsed in
 // the browser), so it posts the approved leads here.
-const GET_ENDPOINTS = new Map([["leads", 60_000]]);
+const GET_ENDPOINTS = new Map([
+  ["leads", 60_000],
+  ["database", 20_000],
+]);
 const POST_ENDPOINTS = new Map([["fileUploadLeads", 120_000]]);
 
 const notConnected = () =>

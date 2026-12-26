@@ -32,6 +32,46 @@ The database must already contain the objects created by `rds_lead_schema.sql`
 view). The app looks for them in the `leadsource` schema; set `DB_SCHEMA` if they
 are somewhere else (for example `DB_SCHEMA=public`). Each connection's search
 path is set to that schema followed by `public`.
+### Choosing AWS RDS or Supabase
+
+`LEAD_HUB_DATABASE` picks the one Postgres the Lead Hub uses for every read and write:
+`aws` (the default, configured as above) or `supabase`. Only the chosen database is
+used. Switching does not copy leads: the other database keeps what was written to it,
+and the Lead Hub page shows only the chosen one. `GET /database` reports the choice and
+whether it answers, as `{"database", "schema", "reachable", "error"}`, without
+credentials; the Lead Hub page shows it above the date range.
+
+To use Supabase:
+
+1. In the Supabase project, open **Connect** and copy the **Session pooler**
+   connection string (IPv4; the direct host is IPv6-only). Fill in the password.
+2. Create the tables once. In the SQL editor, run this line followed by the whole of
+   [`rds_lead_schema.sql`](../../../migrations/lead_hub/rds_lead_schema.sql), in one run:
+
+   ```sql
+   CREATE SCHEMA IF NOT EXISTS leadsource; SET search_path TO leadsource, public, extensions;
+   ```
+
+   Or with psql (Docker's `postgres:17-alpine` image has it), from `api/`:
+
+   ```bash
+   { echo "CREATE SCHEMA IF NOT EXISTS leadsource; SET search_path TO leadsource, public, extensions;"; \
+     cat migrations/lead_hub/rds_lead_schema.sql; } | psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1
+   ```
+
+   The full schema already includes every numbered migration. Later migrations are run
+   the same way.
+3. Leave `leadsource` out of Supabase's exposed schemas (API settings), so the leads are
+   reachable only through this API, not Supabase's public Data API.
+4. Set `LEAD_HUB_DATABASE=supabase` and `SUPABASE_DB_URL`, and restart the API.
+
+For Supabase the connection turns off prepared statements (Supabase's poolers don't
+keep them), and sets the search path to `leadsource, public, extensions` with
+`SET LOCAL` inside each request's transaction, since the pooler doesn't reliably pass
+startup options on. `DB_SCHEMA` applies to both databases. To move existing leads
+from RDS, `pg_dump --schema=leadsource --data-only` from RDS and restore into
+Supabase before switching.
+
 Keep credentials in deployment secrets (for example, AWS Secrets Manager injected
 as environment variables) in AWS; do not bake `.env` into the container image.
 

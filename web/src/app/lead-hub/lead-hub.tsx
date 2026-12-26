@@ -1,10 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CloudUpload, Search } from "lucide-react";
 import { callApi } from "@/lib/backend-result";
 import { createStore } from "@/lib/store";
 import { Alert, Button, Card, Checkbox, DataTable, Metric, PageHeader, Select, TextInput } from "@/components/ui";
+
+/** GET /database: which Postgres the Lead Hub uses (LEAD_HUB_DATABASE on the API). */
+type HubDatabase = { database: "aws" | "supabase"; schema: string; reachable: boolean; error: string | null };
+const DATABASE_LABELS: Record<HubDatabase["database"], string> = { aws: "AWS RDS Postgres", supabase: "Supabase Postgres" };
 
 /** GET /leads?from&to item from the Lead Hub (a row of its v_campaign_contact view). */
 type HubLead = {
@@ -87,6 +91,12 @@ export function LeadHub({ hubConnected }: { hubConnected: boolean }) {
   // Why a sync can't run yet; shown beside the buttons.
   const [syncHint, setSyncHint] = useState<string | null>(null);
   const rangeInvalid = !s.from || !s.to || s.to < s.from;
+  const [database, setDatabase] = useState<HubDatabase | null>(null);
+
+  useEffect(() => {
+    if (!hubConnected) return;
+    callApi<HubDatabase>("hub", "database").then(setDatabase).catch(() => setDatabase(null));
+  }, [hubConnected]);
 
   async function getLeads() {
     setNotice(null);
@@ -177,6 +187,17 @@ export function LeadHub({ hubConnected }: { hubConnected: boolean }) {
           works as soon as the Lead Hub backend is deployed.
         </Alert>
       )}
+
+      {database && (database.reachable ? (
+        <p className="text-sm text-muted">
+          Database: <span className="font-semibold text-navy">{DATABASE_LABELS[database.database]}</span> (schema {database.schema}).
+          Every source writes here, and leads are read from here.
+        </p>
+      ) : (
+        <Alert kind="error">
+          The Lead Hub can&rsquo;t reach its database ({DATABASE_LABELS[database.database]}): {database.error}
+        </Alert>
+      ))}
 
       <Card title="Date range" subtitle="When the leads landed in the Lead Hub (UTC).">
         <div className="space-y-4">

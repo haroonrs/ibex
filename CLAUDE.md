@@ -15,7 +15,7 @@ Each module folder keeps its old README (and `ad_studio`, `crm_zoho` their CLAUD
 
 | Module (`api/ibex_api/modules/`) | Role | Prefix | Was |
 |---|---|---|---|
-| `lead_hub` | Lead Hub: the only module that uses the Postgres database | `/hub` | leadhub-export |
+| `lead_hub` | Lead Hub: the only module that uses Postgres (AWS RDS or Supabase, picked by `LEAD_HUB_DATABASE`) | `/hub` | leadhub-export |
 | `lead_finder` | Lead Finder: discovery and enrichment | `/lead` | leadscraping-backend |
 | `crm_zoho` | Zoho CRM Contacts, Campaigns lists and emails | `/zoho` | zoho-export-backend |
 | `crm_bitrix` | Reads Bitrix24 leads | `/bitrix` | bitrix-export-backend |
@@ -75,5 +75,6 @@ Upload (CSV, browser only) ── /fileUploadLeads ┘        │ GET /leads, sh
 - **Calls that affect real people or money:** revealing Apollo emails (`/apollo/people/enrich` spends credits), sending Zoho campaigns, writing to or deleting from Zoho, social posting, and activating or re-budgeting ad campaigns. Don't call these against live accounts without explicit approval. Ad campaigns are always created as drafts (`PAUSED`/`DRAFT`); activation is a separate call gated by `CAMPAIGN_EXECUTION_PASSWORD`.
 - **One worker only.** Lead Finder keeps sourcing jobs in process memory (polls must reach the instance that started the job), and Bitrix rotates its refresh token on every refresh, writing the new one to `.env` (or Secrets Manager when `BITRIX_TOKEN_SECRET_ID` is set). Run one replica with one worker, and never run the Bitrix CLI and the API at once on the same credentials. Merging means any restart now restarts Lead Finder too.
 - **Zoho allows 10 token refreshes per 10 minutes:** keep the one shared client per process.
+- **Lead Hub database switch:** `LEAD_HUB_DATABASE=aws|supabase` picks the one database every Lead Hub read and write uses; switching copies nothing. A schema migration must be run on each database in use.
 - **Lead Hub schema changes:** update `api/migrations/lead_hub/rds_lead_schema.sql` and add a numbered file beside it (latest: `002_apollo_leads.sql`), which is run by hand on existing databases. `GET /leads` reads the `v_campaign_contact` view, so new lead tables must be added to it.
 - `web/docs/analysis.md` is a dated proposal, not a description of current behavior.

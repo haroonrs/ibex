@@ -53,6 +53,11 @@ class FakeDatabase:
     def cursor(self) -> FakeCursor:
         return FakeCursor(self)
 
+    def execute(self, sql: Any, params: Any = None) -> None:
+        # Connection.execute, used to set Supabase's search path.
+        text = sql.as_string(None) if hasattr(sql, "as_string") else str(sql)
+        self.executed.append((" ".join(text.split()), params))
+
     def statements(self, prefix: str) -> list[tuple[str, Any]]:
         return [(sql, params) for sql, params in self.executed if sql.startswith(prefix)]
 

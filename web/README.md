@@ -241,7 +241,7 @@ through the source's own backend (which is configured with `LEAD_HUB_API_URL`):
   without a valid email are never sent ("Push all" skips them); rows repeating
   an earlier email in the file start unchecked (sending one updates the same lead).
 
-The Lead Hub page (`src/app/lead-hub`) only reads from it. The `/api/hub` proxy
+The Lead Hub page (`src/app/lead-hub`) only reads from it, and shows which database the Lead Hub uses (`GET /database` → `{database: "aws" | "supabase", schema, reachable, error}`; the API's `LEAD_HUB_DATABASE` picks it). The `/api/hub` proxy
 allow-lists these endpoints, and answers "not connected" until `LEAD_HUB_BACKEND_URL`
 is set:
 
